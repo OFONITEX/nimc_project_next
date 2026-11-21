@@ -261,3 +261,4 @@ sb.from('users').select('id, email, role, wallet_balance').eq('email', 'brinoeka
 # Manually verify Cloudflare Worker route resolution
 curl -I -H "Host: admin.myninverify.com" https://myninverify.com/
 ```
+
