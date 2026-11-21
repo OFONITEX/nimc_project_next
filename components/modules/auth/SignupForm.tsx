@@ -4,15 +4,16 @@ import * as React from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, Tag } from 'lucide-react';
 import { FullSignupValues, fullSignupSchema } from '@/schemas/auth';
 
 export interface SignupFormProps {
   onSubmit: (values: FullSignupValues) => Promise<void>;
   isLoading: boolean;
+  referralCode?: string;
 }
 
-export function SignupForm({ onSubmit, isLoading }: SignupFormProps) {
+export function SignupForm({ onSubmit, isLoading, referralCode }: SignupFormProps) {
   const [showPassword, setShowPassword] = React.useState(false);
 
   const {
@@ -33,6 +34,13 @@ export function SignupForm({ onSubmit, isLoading }: SignupFormProps) {
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+      {referralCode && (
+        <div className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+          <Tag className="h-4 w-4 text-[#008751] shrink-0" />
+          <span>Referred by Partner: <strong className="font-mono text-[#008751]">{referralCode}</strong></span>
+        </div>
+      )}
+
       {/* Surname & First Name Side-by-Side */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
@@ -48,7 +56,7 @@ export function SignupForm({ onSubmit, isLoading }: SignupFormProps) {
             placeholder="e.g. Okafor"
             disabled={isLoading}
             {...register('surname')}
-            className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-all focus:border-[#008751] focus:bg-white focus:ring-2 focus:ring-[#008751]/20 disabled:opacity-60"
+            className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-base sm:text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-all focus:border-[#008751] focus:bg-white focus:ring-2 focus:ring-[#008751]/20 disabled:opacity-60"
           />
           {errors.surname && (
             <p className="mt-1 text-xs font-semibold text-red-500">{errors.surname.message}</p>
@@ -68,7 +76,7 @@ export function SignupForm({ onSubmit, isLoading }: SignupFormProps) {
             placeholder="e.g. Emeka"
             disabled={isLoading}
             {...register('firstname')}
-            className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-all focus:border-[#008751] focus:bg-white focus:ring-2 focus:ring-[#008751]/20 disabled:opacity-60"
+            className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-base sm:text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-all focus:border-[#008751] focus:bg-white focus:ring-2 focus:ring-[#008751]/20 disabled:opacity-60"
           />
           {errors.firstname && (
             <p className="mt-1 text-xs font-semibold text-red-500">{errors.firstname.message}</p>
@@ -90,7 +98,7 @@ export function SignupForm({ onSubmit, isLoading }: SignupFormProps) {
           placeholder="Middle name"
           disabled={isLoading}
           {...register('othername')}
-          className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-all focus:border-[#008751] focus:bg-white focus:ring-2 focus:ring-[#008751]/20 disabled:opacity-60"
+          className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-base sm:text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-all focus:border-[#008751] focus:bg-white focus:ring-2 focus:ring-[#008751]/20 disabled:opacity-60"
         />
       </div>
 
@@ -109,7 +117,7 @@ export function SignupForm({ onSubmit, isLoading }: SignupFormProps) {
           autoComplete="email"
           disabled={isLoading}
           {...register('email')}
-          className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-all focus:border-[#008751] focus:bg-white focus:ring-2 focus:ring-[#008751]/20 disabled:opacity-60"
+          className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-base sm:text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-all focus:border-[#008751] focus:bg-white focus:ring-2 focus:ring-[#008751]/20 disabled:opacity-60"
         />
         {errors.email && (
           <p className="mt-1 text-xs font-semibold text-red-500">{errors.email.message}</p>
@@ -133,7 +141,7 @@ export function SignupForm({ onSubmit, isLoading }: SignupFormProps) {
               autoComplete="new-password"
               disabled={isLoading}
               {...register('password')}
-              className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 pr-10 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-all focus:border-[#008751] focus:bg-white focus:ring-2 focus:ring-[#008751]/20 disabled:opacity-60"
+              className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 pr-10 text-base sm:text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-all focus:border-[#008751] focus:bg-white focus:ring-2 focus:ring-[#008751]/20 disabled:opacity-60"
             />
             <button
               type="button"
@@ -162,7 +170,7 @@ export function SignupForm({ onSubmit, isLoading }: SignupFormProps) {
             autoComplete="new-password"
             disabled={isLoading}
             {...register('password_confirmation')}
-            className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-all focus:border-[#008751] focus:bg-white focus:ring-2 focus:ring-[#008751]/20 disabled:opacity-60"
+            className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-base sm:text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-all focus:border-[#008751] focus:bg-white focus:ring-2 focus:ring-[#008751]/20 disabled:opacity-60"
           />
           {errors.password_confirmation && (
             <p className="mt-1 text-xs font-semibold text-red-500">

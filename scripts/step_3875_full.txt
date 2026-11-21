@@ -1,0 +1,46 @@
+Created At: 2026-11-10T22:58:15+01:00
+Completed At: 2026-11-10T22:58:20+01:00
+Command exited with code 0.
+
+Command output:
+
+{"step_index":3528,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-11-05T05:47:26Z","content":"Cre
+ated At: 2026-11-05T06:47:26+01:00\nCompleted At: 2026-11-05T06:48:16+01:00\nCommand exited with code 0.\n\nCommand 
+output:\nStatus: 200 text/html; charset=UTF-8\nBody length: 220658\nBody preview (first 1000 chars):\n<!DOCTYPE 
+html>\n<html>\n<head>\n    <meta charset=\"UTF-8\">\n\n    <meta\n        name=\"viewport\"\n        
+content=\"width=device-width, initial-scale=1.0\"\n    >\n\n    <title>Premium Slip</title>\n\n    <style>\n\n        
+body,\n        html {\n            margin: 0;\n            padding: 0;\n            background-color: #fff;\n          
+  font-family: 'Helvetica', sans-serif;\n        }\n\n        #pdf-wrapper {\n            width: 210mm;\n            
+margin: 0 auto;\n            background: #fff;\n        }\n\n        .html2pdf__page-break {\n            
+page-break-after: always;\n            height: 0;\n            clear: both;\n            border: none;\n            
+margin: 0;\n            padding: 0;\n        }\n\n        @font-face {\n            font-family: \"OCR-B 10 BT\";\n    
+        src: url(\"https://fonts.cdnfonts.com/s/14160/OCR-b___.woff\") format(\"woff\");\n        }\n\n\n        \n    
+        .slip-container {\n                width: 210mm;\n                height: 297mm;\n                margin: 0 
+auto;\n            \n"}
+{"step_index":3536,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-11-05T05:49:04Z","content":"Cre
+ated At: 2026-11-05T06:49:04+01:00\nCompleted At: 2026-11-05T06:49:13+01:00\nCommand exited with code 0.\n\nCommand 
+output:\n<!DOCTYPE html>\n<html>\n<head>\n    <meta charset=\"UTF-8\">\n\n    <meta\n        name=\"viewport\"\n       
+ content=\"width=device-width, initial-scale=1.0\"\n    >\n\n    <title>Premium Slip</title>\n\n    <style>\n\n        
+body,\n        html {\n            margin: 0;\n            padding: 0;\n            background-color: #fff;\n          
+  font-family: 'Helvetica', sans-serif;\n        }\n\n        #pdf-wrapper {\n            width: 210mm;\n            
+margin: 0 auto;\n            background: #fff;\n        }\n\n        .html2pdf__page-break {\n            
+page-break-after: always;\n            height: 0;\n            clear: both;\n            border: none;\n            
+margin: 0;\n            padding: 0;\n        }\n\n        @font-face {\n            font-family: \"OCR-B 10 BT\";\n    
+        src: url(\"https://fonts.cdnfonts.com/s/14160/OCR-b___.woff\") format(\"woff\");\n        }\n\n\n        \n    
+        .slip-container {\n                width: 210mm;\n                height: 297mm;\n                margin: 0 
+auto;\n                position: relative;\n                overflow: hidden;\n            }\n\n            
+.background-image {\n                width: 100%;\n                top: 0;\n                left: 0;\n                
+z-index: 1;\n            }\n\n            .photo-container {\n                position: absolute;\n                
+top: 252px;\n                left: 477px;\n                transform: translateX(-240px);\n                width: 
+85px;\n                height: 100px;\n            }\n\n            .barcode-container {\n                position: 
+absolute;\n                top: 205px;\n                left: 53%;\n                transform: translateX(100px);\n    
+            width: 110px;\n                height: 110px;\n                z-index: 2;\n            }\n\n            
+.text-field {\n                position: absolute;\n                font-weight: bold;\n                z-index: 2;\n  
+          }\n\n            .lastname {\n                font-family: \"OCR-B 10 BT\";\n                font-weight: 
+550;\n            \n"}
+{"step_index":3540,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-11-05T05:49:34Z","content":"Cre
+ated At: 2026-11-05T06:49:34+01:00\nCompleted At: 2026-11-05T06:49:51+01:00\nCommand exited with code 0.\n\nCommand 
+output:\nAll URLs in the HTML: [\n  'https://fonts.cdnfonts.com/s/14160/OCR-b___.woff',\n  
+'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js'\n]\n"}
+
+

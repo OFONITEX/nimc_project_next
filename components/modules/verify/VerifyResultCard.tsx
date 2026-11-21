@@ -1,6 +1,8 @@
 'use client';
 
 import * as React from 'react';
+import QRCode from 'qrcode';
+import { COAT_OF_ARMS_BASE64 } from '@/lib/coatOfArmsBase64';
 import {
   User,
   Download,
@@ -201,7 +203,7 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
   const cleanNin = (ninNumber || '').replace(/\D/g, '');
   const cleanFullName = [ln, fn, mn].filter(Boolean).join(' ').trim().toUpperCase();
 
-  const displayTrackingId =
+  const rawTrackingId =
     d.tracking_id ||
     d.trackingId ||
     d.reference ||
@@ -214,6 +216,8 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
     raw.central_id ||
     raw.enrollment_id ||
     (cleanNin.length === 11 ? `${cleanNin.slice(0, 4)}TRK${cleanNin.slice(7, 11)}` : 'TRK-VERIFIED');
+
+  const displayTrackingId = String(rawTrackingId).replace(/^API_/i, '');
 
   const rawVnin =
     d.vnin ||
@@ -235,15 +239,82 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
     'NIGERIA'
   ).toUpperCase();
 
-  const qrPayload = JSON.stringify({
-    NIN: cleanNin,
-    Name: cleanFullName,
-    DOB: formatDobToNimc(dob),
-    Gender: genderCode,
-  });
+  const qrPayload = React.useMemo(() => {
+    return `https://nimc.gov.ng/verify?nin=${encodeURIComponent(cleanNin || '')}&tracking=${encodeURIComponent(displayTrackingId || 'NIMC')}&name=${encodeURIComponent(cleanFullName || '')}`;
+  }, [cleanNin, displayTrackingId, cleanFullName]);
+
+  const [qrCodeDataUrl, setQrCodeDataUrl] = React.useState<string>('');
+  const [coatOfArmsDataUrl, setCoatOfArmsDataUrl] = React.useState<string>(COAT_OF_ARMS_BASE64);
+
+  React.useEffect(() => {
+    let isMounted = true;
+    const generateBarcode = async () => {
+      try {
+        const url = await QRCode.toDataURL(qrPayload, {
+          width: 320,
+          margin: 1,
+          color: { dark: '#000000', light: '#ffffff' },
+          errorCorrectionLevel: 'M',
+        });
+        if (isMounted) setQrCodeDataUrl(url);
+      } catch (err) {
+        console.warn('QR Code generation error:', err);
+      }
+    };
+    generateBarcode();
+
+    fetch('/img/nigeria_coat_of_arms.png')
+      .then((res) => {
+        if (res.ok) return res.blob();
+        throw new Error('Coat of Arms failed to fetch');
+      })
+      .then((blob) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          if (isMounted && typeof reader.result === 'string') {
+            setCoatOfArmsDataUrl(reader.result);
+          }
+        };
+        reader.readAsDataURL(blob);
+      })
+      .catch(() => {});
+
+    return () => {
+      isMounted = false;
+    };
+  }, [qrPayload]);
 
   const rawBarcodeSrc = cleanPhotoSrc(raw?.qr_code || raw?.barcode || raw?.qrcode || d?.barcode || d?.qr_code);
-  const qrImageSrc = rawBarcodeSrc || `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=0&data=${encodeURIComponent(qrPayload)}`;
+  const effectiveBarcodeSrc = qrCodeDataUrl || rawBarcodeSrc || '';
+  const qrImageSrc = effectiveBarcodeSrc;
+
+  const formattedTimestamp = React.useMemo(() => {
+    const now = new Date();
+    const YYYY = now.getFullYear();
+    const MM = String(now.getMonth() + 1).padStart(2, '0');
+    const DD = String(now.getDate()).padStart(2, '0');
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    return `${YYYY}-${MM}-${DD} ${hh}:${mm}:${ss}`;
+  }, []);
+
+  const vninTransactionId = React.useMemo(() => {
+    if (d.transaction_id || raw.transaction_id) return String(d.transaction_id || raw.transaction_id);
+    const seed = `${cleanNin}_${displayTrackingId}_vnin`;
+    let hash = 0;
+    for (let i = 0; i < seed.length; i++) {
+      hash = ((hash << 5) - hash) + seed.charCodeAt(i);
+      hash |= 0;
+    }
+    const hex1 = Math.abs(hash).toString(16).padStart(8, '0');
+    const hex2 = Math.abs(hash * 31).toString(16).padStart(8, '0');
+    const hex3 = Math.abs(hash * 127).toString(16).padStart(8, '0');
+    const hex4 = Math.abs(hash * 8191).toString(16).padStart(8, '0');
+    return `${hex1}${hex2}${hex3}${hex4}`.slice(0, 32);
+  }, [cleanNin, displayTrackingId, d.transaction_id, raw.transaction_id]);
+
+  const vninAgentId = raw.agent_id || raw.agentId || raw.agent_code || 'JZLHTW-8978';
 
   // Client-Side PDF Downloader (Zero Additional API Charges)
   const downloadElementAsPdf = async (
@@ -253,12 +324,20 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
   ) => {
     const el = document.getElementById(elementId);
     if (!el) {
-      window.print();
-      return;
+      throw new Error(`Slip template element '${elementId}' not found.`);
     }
 
     try {
-      if (!(window as any).html2canvas) {
+      let html2canvas = (window as any).html2canvas;
+      if (!html2canvas) {
+        try {
+          const mod = await import('html2canvas');
+          html2canvas = (mod as any).default || mod;
+        } catch (importErr) {
+          console.warn('html2canvas npm module import failed, attempting CDN fallback:', importErr);
+        }
+      }
+      if (!html2canvas) {
         await new Promise<void>((resolve, reject) => {
           const s = document.createElement('script');
           s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
@@ -266,9 +345,19 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
           s.onerror = () => reject(new Error('Failed to load html2canvas'));
           document.head.appendChild(s);
         });
+        html2canvas = (window as any).html2canvas;
       }
 
-      if (!(window as any).jspdf && !(window as any).jsPDF) {
+      let jsPDFClass = (window as any).jspdf?.jsPDF || (window as any).jsPDF;
+      if (!jsPDFClass) {
+        try {
+          const jspdfMod = await import('jspdf');
+          jsPDFClass = (jspdfMod as any).jsPDF || (jspdfMod as any).default;
+        } catch (importErr) {
+          console.warn('jspdf npm module import failed, attempting CDN fallback:', importErr);
+        }
+      }
+      if (!jsPDFClass) {
         await new Promise<void>((resolve, reject) => {
           const s = document.createElement('script');
           s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
@@ -276,29 +365,216 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
           s.onerror = () => reject(new Error('Failed to load jsPDF'));
           document.head.appendChild(s);
         });
+        jsPDFClass = (window as any).jspdf?.jsPDF || (window as any).jsPDF;
       }
 
-      const html2canvas = (window as any).html2canvas;
-      const jsPDFClass = (window as any).jspdf?.jsPDF || (window as any).jsPDF;
-
       if (!html2canvas || !jsPDFClass) {
-        window.print();
+        throw new Error('PDF generator libraries failed to load.');
+      }
+
+      // Special Handler for Standard Slip: Direct ID-1 Card Format (Length: 3.37", Width: 2.125")
+      if (elementId === 'hidden-slip-standard') {
+        const frontEl = document.getElementById('hidden-slip-standard-front');
+        const backEl = document.getElementById('hidden-slip-standard-back');
+
+        if (!frontEl || !backEl) {
+          throw new Error('Standard Slip card elements not found.');
+        }
+
+        // Guarantee barcode is populated on the standard slip DOM before capture
+        let barcodeUrl = qrCodeDataUrl || rawBarcodeSrc;
+        if (!barcodeUrl) {
+          try {
+            barcodeUrl = await QRCode.toDataURL(
+              qrPayload || `https://nimc.gov.ng/verify?nin=${encodeURIComponent(cleanNin || 'NIMC')}`,
+              { width: 320, margin: 1, color: { dark: '#000000', light: '#ffffff' }, errorCorrectionLevel: 'M' }
+            );
+            if (barcodeUrl) setQrCodeDataUrl(barcodeUrl);
+          } catch (e) {
+            console.warn('Barcode generation failed:', e);
+          }
+        }
+        if (barcodeUrl) {
+          const qrImgs = frontEl.querySelectorAll('img[alt="Barcode"], img[alt="QR Code"], #standard-slip-front-qr');
+          qrImgs.forEach((img: any) => {
+            img.src = barcodeUrl;
+          });
+        }
+        const coatImgs = frontEl.querySelectorAll('img[alt="Coat of Arms of Nigeria"], img[alt=""]');
+        coatImgs.forEach((img: any) => {
+          if (!img.src || img.src.includes('nigeria_coat_of_arms.png')) {
+            img.src = COAT_OF_ARMS_BASE64;
+          }
+        });
+
+        const captureCardCanvas = async (cardEl: HTMLElement) => {
+          // Pre-populate & verify all images inside cardEl have loaded
+          const allImgs = Array.from(cardEl.querySelectorAll('img'));
+          await Promise.all(
+            allImgs.map((img) => {
+              if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+              return new Promise<void>((res) => {
+                img.onload = () => res();
+                img.onerror = () => res();
+                setTimeout(res, 400);
+              });
+            })
+          );
+
+          await new Promise((r) => setTimeout(r, 100));
+
+          const cardCanvas = await html2canvas(cardEl, {
+            scale: 3,
+            useCORS: true,
+            allowTaint: true,
+            backgroundColor: '#ffffff',
+            logging: false,
+            onclone: (clonedDoc: Document) => {
+              const clonedCard = clonedDoc.getElementById(cardEl.id);
+              if (clonedCard) {
+                // Ensure image src attributes are explicitly copied
+                const origImgs = cardEl.querySelectorAll('img');
+                const clonedImgs = clonedCard.querySelectorAll('img');
+                origImgs.forEach((origImg, idx) => {
+                  if (clonedImgs[idx] && origImg.src) {
+                    clonedImgs[idx].src = origImg.src;
+                  }
+                });
+
+                clonedDoc.body.innerHTML = '';
+                clonedDoc.body.style.margin = '0';
+                clonedDoc.body.style.padding = '0';
+                clonedDoc.body.style.background = '#ffffff';
+
+                clonedCard.style.display = 'block';
+                clonedCard.style.position = 'static';
+                clonedCard.style.left = '0';
+                clonedCard.style.top = '0';
+                clonedCard.style.margin = '0';
+                clonedCard.style.visibility = 'visible';
+                clonedCard.style.opacity = '1';
+
+                clonedDoc.body.appendChild(clonedCard);
+              }
+            },
+          });
+
+          return cardCanvas;
+        };
+
+        const canvasFront = await captureCardCanvas(frontEl);
+        const canvasBack = await captureCardCanvas(backEl);
+
+        // Helper to rotate canvas 180° for official fold & laminate arrangement
+        const rotateCanvas180 = (src: HTMLCanvasElement): HTMLCanvasElement => {
+          const rotated = document.createElement('canvas');
+          rotated.width = src.width;
+          rotated.height = src.height;
+          const ctx = rotated.getContext('2d');
+          if (ctx) {
+            ctx.translate(rotated.width / 2, rotated.height / 2);
+            ctx.rotate(Math.PI);
+            ctx.drawImage(src, -rotated.width / 2, -rotated.height / 2);
+          }
+          return rotated;
+        };
+
+        const canvasBackRotated = rotateCanvas180(canvasBack);
+
+        // Single Page A4 Portrait PDF (Official Standard Slip Arrangement)
+        const cardPdf = new jsPDFClass({
+          orientation: 'portrait',
+          unit: 'in',
+          format: 'a4',
+        });
+
+        // Exact ID-1 Card Standard Dimensions: Length = 3.37 inches, Height = 2.125 inches each
+        const cardWidth = 3.37;
+        const cardHeight = 2.125;
+        const pageWidth = cardPdf.internal.pageSize.getWidth();
+        const pageHeight = cardPdf.internal.pageSize.getHeight();
+
+        const posX = (pageWidth - cardWidth) / 2; // Horizontally centered (~2.45")
+        const posY = (pageHeight - (cardHeight * 2)) / 2; // Vertically centered (~3.72")
+
+        // Top: Front of card (3.37" length x 2.125" height)
+        const imgFront = canvasFront.toDataURL('image/jpeg', 0.98);
+        cardPdf.addImage(imgFront, 'JPEG', posX, posY, cardWidth, cardHeight);
+
+        // Bottom: Back of card inverted 180° directly attached for seamless fold & laminate
+        const imgBack = canvasBackRotated.toDataURL('image/jpeg', 0.98);
+        cardPdf.addImage(imgBack, 'JPEG', posX, posY + cardHeight, cardWidth, cardHeight);
+
+        try {
+          const pdfBlob = cardPdf.output('blob');
+          const blobUrl = window.URL.createObjectURL(pdfBlob);
+          const a = document.createElement('a');
+          a.href = blobUrl;
+          a.download = fileName;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(() => window.URL.revokeObjectURL(blobUrl), 15000);
+        } catch (blobErr) {
+          cardPdf.save(fileName);
+        }
         return;
       }
 
-      // Temporarily reveal element offscreen for rendering
+      // Keep real element far off-screen on the real DOM so user never sees it
       const originalDisplay = el.style.display;
-      el.style.display = 'block';
+      const originalPosition = el.style.position;
+      const originalLeft = el.style.left;
+      const originalTop = el.style.top;
+      const originalVisibility = el.style.visibility;
+      const originalOpacity = el.style.opacity;
+
+      el.style.display = 'flex';
+      el.style.position = 'fixed';
+      el.style.left = '-99999px';
+      el.style.top = '0px';
+      el.style.visibility = 'visible';
+      el.style.opacity = '1';
+
+      // Allow DOM to settle and images to render
+      await new Promise((r) => setTimeout(r, 150));
 
       const canvas = await html2canvas(el, {
-        scale: 3,
+        scale: 2.5,
         useCORS: true,
-        allowTaint: true,
+        allowTaint: false,
         backgroundColor: '#ffffff',
         logging: false,
+        onclone: (clonedDoc: Document) => {
+          const clonedEl = clonedDoc.getElementById(elementId);
+          if (clonedEl) {
+            // Isolate ONLY the slip inside clonedDoc - completely eliminate all webpage content from capture
+            clonedEl.remove();
+            clonedDoc.body.innerHTML = '';
+            clonedDoc.body.style.margin = '0';
+            clonedDoc.body.style.padding = '0';
+            clonedDoc.body.style.background = '#ffffff';
+
+            clonedEl.style.display = 'flex';
+            clonedEl.style.position = 'static';
+            clonedEl.style.left = '0';
+            clonedEl.style.top = '0';
+            clonedEl.style.margin = '0 auto';
+            clonedEl.style.visibility = 'visible';
+            clonedEl.style.opacity = '1';
+
+            clonedDoc.body.appendChild(clonedEl);
+          }
+        },
       });
 
+      // Restore original element styles on real DOM
       el.style.display = originalDisplay;
+      el.style.position = originalPosition;
+      el.style.left = originalLeft;
+      el.style.top = originalTop;
+      el.style.visibility = originalVisibility;
+      el.style.opacity = originalOpacity;
 
       const imgData = canvas.toDataURL('image/jpeg', 0.98);
 
@@ -308,52 +584,29 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
         format: 'a4',
       });
 
-      const pageWidth = pdf.internal.pageSize.getWidth();
-      const pageHeight = pdf.internal.pageSize.getHeight();
-
-      const canvasRatio = canvas.width / canvas.height;
-      let renderWidth: number;
-      let renderHeight: number;
-      let posX: number;
-      let posY: number;
-
-      if (!isLandscape && elementId === 'hidden-slip-standard') {
-        // Exact official NIMC Standard Card dimensions laid on A4 portrait: 3.8 inches wide by 4.9 inches tall
-        renderWidth = 3.8 * 25.4; // 96.52 mm (3.8 inches horizontal length)
-        renderHeight = 4.9 * 25.4; // 124.46 mm (4.9 inches vertical height)
-        posX = (pageWidth - renderWidth) / 2;
-        posY = (pageHeight - renderHeight) / 2;
-      } else if (!isLandscape && elementId === 'hidden-slip-regular') {
-        // Official Regular Long Slip: positioned on upper portion of A4 portrait matching official NINS printouts
-        renderWidth = 186;
-        renderHeight = renderWidth / canvasRatio;
-        posX = (pageWidth - renderWidth) / 2;
-        posY = 22;
+      if (!isLandscape && elementId === 'hidden-slip-regular') {
+        // Preserve exact aspect ratio for horizontal Regular Slip
+        const pageWidth = pdf.internal.pageSize.getWidth();
+        const canvasRatio = canvas.width / canvas.height;
+        const renderWidth = 196;
+        const renderHeight = renderWidth / canvasRatio;
+        const posX = (pageWidth - renderWidth) / 2;
+        const posY = 20;
+        pdf.addImage(imgData, 'JPEG', posX, posY, renderWidth, renderHeight);
       } else if (!isLandscape && elementId === 'hidden-slip-vnin') {
-        // Executive Virtual NIN Slip: centered on A4 portrait
-        renderWidth = 156;
-        renderHeight = renderWidth / canvasRatio;
-        posX = (pageWidth - renderWidth) / 2;
-        posY = (pageHeight - renderHeight) / 2;
+        // Preserve exact aspect ratio for Verification-as-a-Service Slip
+        const pageWidth = pdf.internal.pageSize.getWidth();
+        const canvasRatio = canvas.width / canvas.height;
+        const renderWidth = 196;
+        const renderHeight = renderWidth / canvasRatio;
+        const posX = (pageWidth - renderWidth) / 2;
+        const posY = 25;
+        pdf.addImage(imgData, 'JPEG', posX, posY, renderWidth, renderHeight);
       } else {
-        const margin = 10;
-        const availWidth = pageWidth - margin * 2;
-        const availHeight = pageHeight - margin * 2;
-
-        renderWidth = availWidth;
-        renderHeight = availWidth / canvasRatio;
-
-        if (renderHeight > availHeight) {
-          renderHeight = availHeight;
-          renderWidth = availHeight * canvasRatio;
-        }
-
-        posX = margin + (availWidth - renderWidth) / 2;
-        posY = margin + (availHeight - renderHeight) / 2;
+        pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297);
       }
 
-      pdf.addImage(imgData, 'JPEG', posX, posY, renderWidth, renderHeight);
-
+      // Safe trigger download across all desktop & mobile browsers
       try {
         const pdfBlob = pdf.output('blob');
         const blobUrl = window.URL.createObjectURL(pdfBlob);
@@ -363,13 +616,13 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        setTimeout(() => window.URL.revokeObjectURL(blobUrl), 10000);
+        setTimeout(() => window.URL.revokeObjectURL(blobUrl), 15000);
       } catch (blobErr) {
         pdf.save(fileName);
       }
     } catch (err: any) {
-      console.warn('Direct PDF export error, falling back to print:', err);
-      window.print();
+      console.error('Direct PDF export error:', err);
+      setDownloadError(`Slip download failed: ${err.message || 'Please try again.'}`);
     }
   };
 
@@ -390,46 +643,62 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
 
     try {
       if (type === 'premium') {
-        let downloaded = false;
-        if (initialPdfUrl) {
-          try {
-            const downloadProxyUrl = `/api/download-slip?url=${encodeURIComponent(
-              initialPdfUrl
-            )}&filename=${encodeURIComponent(fileName)}`;
+        // Primary endpoint verify.php: pull the authentic premium slip directly from the API source
+        const apiPdfUrl =
+          d.pdf_url ||
+          d.download_url ||
+          d.pdfUrl ||
+          d.downloadUrl ||
+          raw.pdf_url ||
+          raw.download_url ||
+          raw.pdfUrl ||
+          raw.downloadUrl ||
+          (data as any)?.pdf_url ||
+          (data as any)?.download_url ||
+          (data as any)?.data?.pdf_url ||
+          (data as any)?.data?.download_url;
 
-            const res = await fetch(downloadProxyUrl);
-            if (res.ok) {
-              const contentType = res.headers.get('content-type') || '';
-              const blob = await res.blob();
-              if (blob.size > 1000 && !contentType.includes('json')) {
-                const blobUrl = window.URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = blobUrl;
-                a.download = fileName;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-                setTimeout(() => window.URL.revokeObjectURL(blobUrl), 10000);
-                downloaded = true;
-              }
-            }
-          } catch (fetchErr) {
-            console.warn('Direct slip download fetch failed, falling back to client generator:', fetchErr);
-          }
+        if (!apiPdfUrl || typeof apiPdfUrl !== 'string' || !apiPdfUrl.trim() || apiPdfUrl === 'null' || apiPdfUrl === 'undefined') {
+          throw new Error('Official Premium Slip from NIMC gateway is not available for this record. Please download the Standard, Regular, or VNIN slip.');
         }
 
-        // Seamless fallback to client-side high-resolution PDF if upstream is unavailable or failed
-        if (!downloaded) {
-          await downloadElementAsPdf('hidden-slip-standard', fileName, false);
+        const trimmedUrl = apiPdfUrl.trim();
+        let downloadLink = trimmedUrl;
+        if (trimmedUrl.startsWith('http://') || trimmedUrl.startsWith('https://')) {
+          downloadLink = `/api/download-pdf?url=${encodeURIComponent(trimmedUrl)}&filename=${encodeURIComponent(fileName)}`;
+        } else if (!trimmedUrl.includes('filename=')) {
+          downloadLink = trimmedUrl.includes('?')
+            ? `${trimmedUrl}&filename=${encodeURIComponent(fileName)}`
+            : `${trimmedUrl}?filename=${encodeURIComponent(fileName)}`;
         }
+
+        const res = await fetch(downloadLink);
+        if (!res.ok) {
+          throw new Error(`Failed to retrieve official slip from gateway (HTTP ${res.status}). Please try again or download Standard/Regular slip.`);
+        }
+
+        const blob = await res.blob();
+        if (!blob || blob.size <= 1000) {
+          throw new Error('Retrieved slip file was empty or corrupted from the gateway. Please try again.');
+        }
+
+        const blobUrl = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => window.URL.revokeObjectURL(blobUrl), 15000);
+        return;
       } else if (type === 'standard') {
-        // Zero API call - Standard NIMC Slip (Card format on A4 portrait)
+        // Zero API call - The standard slip you built in code, not from API
         await downloadElementAsPdf('hidden-slip-standard', fileName, false);
       } else if (type === 'regular') {
-        // Zero API call - Regular NIMC Slip (Official NINS layout)
+        // Zero API call - Regular NIMC Slip you built in code, not from API
         await downloadElementAsPdf('hidden-slip-regular', fileName, false);
       } else if (type === 'vnin') {
-        // Zero API call - VNIN Verification Certificate
+        // Zero API call - VNIN Verification Certificate you built in code, not from API
         await downloadElementAsPdf('hidden-slip-vnin', fileName, false);
       }
     } catch (err: any) {
@@ -685,45 +954,49 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
       {/* HIDDEN RENDERING CONTAINERS (For High-Res ₦0 PDF Generation) */}
       {/* ──────────────────────────────────────────────────────────── */}
 
-      {/* Standard Slip Template (Exact Match to Official NIMC White Standard Slip - Screenshot 2) */}
+
+
+      {/* Standard Slip Template (Direct ID-1 Card Format: Length: 3.37in, Width: 2.125in) */}
       <div
         id="hidden-slip-standard"
         style={{
-          display: 'none',
           position: 'fixed',
-          left: '-9999px',
-          top: 0,
-          width: '520px',
-          height: '630px',
-          background: '#ffffff',
-          border: '1.5px solid #000000',
-          boxSizing: 'border-box',
-          fontFamily: 'Arial, Helvetica, sans-serif',
-          color: '#000000',
-          overflow: 'hidden',
+          left: '-99999px',
+          top: '0px',
+          zIndex: -99999,
+          pointerEvents: 'none',
+          opacity: 1,
+          visibility: 'visible',
+          display: 'flex',
           flexDirection: 'column',
+          gap: '24px',
+          background: '#ffffff',
         }}
       >
-        {/* ─── TOP HALF (FRONT) ─── */}
+        {/* FRONT OF CARD (Page 1) - Exact ID-1 Card Format: 3.37" x 2.125" (452px x 285px) */}
         <div
+          id="hidden-slip-standard-front"
           style={{
-            position: 'relative',
-            height: '314px',
-            width: '520px',
+            width: '452px',
+            height: '285px',
             boxSizing: 'border-box',
+            position: 'relative',
+            border: '1.5px solid #000000',
+            borderRadius: '4px',
+            background: '#ffffff',
             overflow: 'hidden',
           }}
         >
-          {/* Background Watermark (Centered Coat of Arms) */}
+          {/* Faint Background Watermark of Coat of Arms */}
           <div
             style={{
               position: 'absolute',
-              top: '48%',
+              top: '48px',
               left: '50%',
-              transform: 'translate(-50%, -50%)',
-              width: '210px',
-              height: '210px',
-              opacity: 0.09,
+              transform: 'translateX(-50%)',
+              width: '220px',
+              height: '180px',
+              opacity: 0.12,
               pointerEvents: 'none',
               zIndex: 0,
               display: 'flex',
@@ -732,397 +1005,375 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
             }}
           >
             <img
-              src="/img/nigeria_coat_of_arms.png"
+              src={coatOfArmsDataUrl || COAT_OF_ARMS_BASE64}
               alt=""
-              crossOrigin="anonymous"
               style={{ width: '100%', height: '100%', objectFit: 'contain' }}
             />
           </div>
 
-          {/* Front Content Layer */}
+          {/* Centralized Heading: Coat of Arms + FEDERAL REPUBLIC OF NIGERIA + NIN SLIP */}
           <div
             style={{
-              position: 'relative',
-              zIndex: 1,
-              height: '100%',
-              width: '100%',
+              position: 'absolute',
+              top: '6px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              textAlign: 'center',
+              zIndex: 3,
+              width: '230px',
             }}
           >
-            {/* Top Center: Full Color Coat of Arms Crest */}
+            <img
+              src={coatOfArmsDataUrl || COAT_OF_ARMS_BASE64}
+              alt="Coat of Arms of Nigeria"
+              style={{
+                width: '38px',
+                height: '32px',
+                objectFit: 'contain',
+                display: 'block',
+                margin: '0 auto 2px auto',
+              }}
+            />
             <div
               style={{
-                position: 'absolute',
-                top: '6px',
-                left: '50%',
-                transform: 'translateX(-50%)',
-                width: '56px',
-                height: '68px',
+                fontFamily: 'Arial, Helvetica, sans-serif',
+                fontWeight: 800,
+                fontSize: '9.5px',
+                color: '#008751',
+                lineHeight: 1.15,
+                letterSpacing: '0.4px',
+                textTransform: 'uppercase',
+              }}
+            >
+              FEDERAL REPUBLIC OF NIGERIA
+            </div>
+            <div
+              style={{
+                fontFamily: 'Arial, Helvetica, sans-serif',
+                fontWeight: 900,
+                fontSize: '11px',
+                color: '#000000',
+                lineHeight: 1.15,
+                letterSpacing: '0.8px',
+                textTransform: 'uppercase',
+                marginTop: '1px',
+              }}
+            >
+              NIN SLIP
+            </div>
+          </div>
+
+          {/* Top Left: Passport Photo */}
+          <div
+            style={{
+              position: 'absolute',
+              top: '8px',
+              left: '12px',
+              width: '88px',
+              height: '112px',
+              border: '1px solid #c0c0c0',
+              background: '#f3f4f6',
+              overflow: 'hidden',
+              zIndex: 3,
+              boxShadow: '0 1px 2px rgba(0,0,0,0.06)',
+            }}
+          >
+            {photoSrc ? (
+              <img
+                src={photoSrc}
+                alt={fullName}
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+            ) : (
+              <div
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#9ca3af',
+                  fontSize: '24px',
+                }}
+              >
+                <User className="h-10 w-10 text-gray-400" />
+              </div>
+            )}
+          </div>
+
+          {/* Top Right: NGA + 2D QR Barcode */}
+          <div
+            style={{
+              position: 'absolute',
+              top: '6px',
+              right: '12px',
+              textAlign: 'center',
+              zIndex: 3,
+            }}
+          >
+            <div
+              style={{
+                fontWeight: 800,
+                fontSize: '13px',
+                letterSpacing: '3px',
+                marginBottom: '2px',
+                fontFamily: 'Arial, Helvetica, sans-serif',
+                color: '#000000',
+              }}
+            >
+              NGA
+            </div>
+            <div
+              style={{
+                width: '82px',
+                height: '82px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-              }}
-            >
-              <img
-                src="/img/nigeria_coat_of_arms.png"
-                alt=""
-                crossOrigin="anonymous"
-                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-              />
-            </div>
-
-            {/* Top Right: N G A */}
-            <div
-              style={{
-                position: 'absolute',
-                top: '8px',
-                right: '18px',
-                width: '122px',
-                textAlign: 'center',
-                fontWeight: '900',
-                fontSize: '15px',
-                letterSpacing: '3px',
-                color: '#000000',
-                lineHeight: '1.2',
-              }}
-            >
-              N G A
-            </div>
-
-            {/* Top Right: 2D QR Code */}
-            <div
-              style={{
-                position: 'absolute',
-                top: '36px',
-                right: '18px',
-                width: '122px',
-                height: '122px',
-                border: '1px solid #000000',
                 background: '#ffffff',
-                padding: '2px',
-                boxSizing: 'border-box',
               }}
             >
               <img
-                src={qrImageSrc}
-                alt=""
-                crossOrigin="anonymous"
-                style={{ width: '100%', height: '100%', display: 'block' }}
+                id="standard-slip-front-qr"
+                src={effectiveBarcodeSrc || qrCodeDataUrl || rawBarcodeSrc || undefined}
+                alt="Barcode"
+                style={{ width: '82px', height: '82px', display: 'block', objectFit: 'contain' }}
               />
             </div>
+          </div>
 
-            {/* Left: Passport Photo */}
-            <div
-              style={{
-                position: 'absolute',
-                top: '64px',
-                left: '16px',
-                width: '114px',
-                height: '152px',
-                border: '1px solid #333333',
-                background: '#eeeeee',
-                overflow: 'hidden',
-                boxSizing: 'border-box',
-              }}
-            >
-              {photoSrc ? (
-                <img
-                  src={photoSrc}
-                  alt=""
-                  crossOrigin="anonymous"
-                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                />
-              ) : (
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    height: '100%',
-                    color: '#999999',
-                    fontSize: '10px',
-                    fontWeight: 'bold',
-                  }}
-                >
-                  PASSPORT
-                </div>
-              )}
-            </div>
-
-            {/* Middle: Demographics (Surname, Given Names, Date of Birth - Filled & Spaced Downward) */}
-            <div
-              style={{
-                position: 'absolute',
-                top: '74px',
-                left: '140px',
-                width: '235px',
-                boxSizing: 'border-box',
-              }}
-            >
-              {/* Surname */}
-              <div style={{ marginBottom: '14px' }}>
-                <div
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: '700',
-                    color: '#555555',
-                    textTransform: 'uppercase',
-                    lineHeight: '1',
-                    letterSpacing: '0.2px',
-                    marginBottom: '3px',
-                  }}
-                >
-                  Surname/Nom
-                </div>
-                <div
-                  style={{
-                    fontWeight: '900',
-                    fontSize: '19px',
-                    color: '#000000',
-                    textTransform: 'uppercase',
-                    lineHeight: '1.1',
-                    letterSpacing: '0.5px',
-                  }}
-                >
-                  {ln || '—'}
-                </div>
+          {/* Middle Center: Demographic Details */}
+          <div
+            style={{
+              position: 'absolute',
+              top: '64px',
+              left: '112px',
+              width: '232px',
+              zIndex: 3,
+            }}
+          >
+            <div style={{ marginBottom: '6px' }}>
+              <div
+                style={{
+                  fontSize: '9.5px',
+                  color: '#555555',
+                  fontWeight: 600,
+                  fontFamily: 'Arial, Helvetica, sans-serif',
+                }}
+              >
+                Surname/Nom
               </div>
-
-              {/* Given Names */}
-              <div style={{ marginBottom: '14px' }}>
-                <div
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: '700',
-                    color: '#555555',
-                    textTransform: 'uppercase',
-                    lineHeight: '1',
-                    letterSpacing: '0.2px',
-                    marginBottom: '3px',
-                  }}
-                >
-                  Given Names/Prenoms
-                </div>
-                <div
-                  style={{
-                    fontWeight: '700',
-                    fontSize: '17.5px',
-                    color: '#000000',
-                    textTransform: 'uppercase',
-                    lineHeight: '1.1',
-                    letterSpacing: '0.6px',
-                    wordBreak: 'break-word',
-                  }}
-                >
-                  {[fn, mn].filter(Boolean).join(' ') || '—'}
-                </div>
-              </div>
-
-              {/* Date of Birth */}
-              <div>
-                <div
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: '700',
-                    color: '#555555',
-                    textTransform: 'uppercase',
-                    lineHeight: '1',
-                    letterSpacing: '0.2px',
-                    marginBottom: '3px',
-                  }}
-                >
-                  Date of Birth
-                </div>
-                <div
-                  style={{
-                    fontWeight: '900',
-                    fontSize: '19px',
-                    color: '#000000',
-                    textTransform: 'uppercase',
-                    lineHeight: '1.1',
-                    letterSpacing: '0.8px',
-                  }}
-                >
-                  {formatDobToNimc(dob)}
-                </div>
+              <div
+                style={{
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  color: '#000000',
+                  textTransform: 'uppercase',
+                  fontFamily: 'Arial, Helvetica, sans-serif',
+                  marginTop: '1px',
+                }}
+              >
+                {ln || '—'}
               </div>
             </div>
 
-            {/* Bottom: NIN Section */}
+            <div style={{ marginBottom: '6px' }}>
+              <div
+                style={{
+                  fontSize: '9.5px',
+                  color: '#555555',
+                  fontWeight: 600,
+                  fontFamily: 'Arial, Helvetica, sans-serif',
+                }}
+              >
+                Given Names/Prenoms
+              </div>
+              <div
+                style={{
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  color: '#000000',
+                  textTransform: 'uppercase',
+                  fontFamily: 'Arial, Helvetica, sans-serif',
+                  marginTop: '1px',
+                }}
+              >
+                {[fn, mn].filter(Boolean).join(' ') || '—'}
+              </div>
+            </div>
+
+            <div>
+              <div
+                style={{
+                  fontSize: '9.5px',
+                  color: '#555555',
+                  fontWeight: 600,
+                  fontFamily: 'Arial, Helvetica, sans-serif',
+                }}
+              >
+                Date of Birth
+              </div>
+              <div
+                style={{
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  color: '#000000',
+                  textTransform: 'uppercase',
+                  fontFamily: 'Arial, Helvetica, sans-serif',
+                  marginTop: '1px',
+                }}
+              >
+                {formatDobToNimc(dob)}
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom Center: National Identification Number (NIN) & Scan Notice */}
+          <div
+            style={{
+              position: 'absolute',
+              top: '184px',
+              left: '0px',
+              width: '100%',
+              textAlign: 'center',
+              zIndex: 3,
+            }}
+          >
             <div
               style={{
-                position: 'absolute',
-                bottom: '8px',
-                left: 0,
-                width: '100%',
-                textAlign: 'center',
-                boxSizing: 'border-box',
+                fontSize: '11px',
+                fontWeight: 700,
+                color: '#000000',
+                marginBottom: '2px',
+                fontFamily: 'Arial, Helvetica, sans-serif',
               }}
             >
-              <div
-                style={{
-                  fontWeight: '800',
-                  fontSize: '11.5px',
-                  color: '#000000',
-                  letterSpacing: '0.2px',
-                  marginBottom: '3px',
-                }}
-              >
-                National Identification Number (NIN)
-              </div>
-              <div
-                style={{
-                  fontFamily: "'Times New Roman', Georgia, serif",
-                  fontWeight: '900',
-                  fontSize: '27px',
-                  letterSpacing: '2px',
-                  color: '#000000',
-                  lineHeight: '1',
-                  marginBottom: '4px',
-                }}
-              >
-                {formatNimcCardNin(ninNumber || '00000000000')}
-              </div>
-              <div
-                style={{
-                  fontFamily: "Georgia, 'Times New Roman', serif",
-                  fontStyle: 'italic',
-                  fontSize: '9px',
-                  color: '#111111',
-                }}
-              >
-                Kindly ensure you scan the barcode to verify the credentials
-              </div>
+              National Identification Number (NIN)
+            </div>
+            <div
+              style={{
+                fontSize: '25px',
+                fontWeight: 900,
+                letterSpacing: '4px',
+                wordSpacing: '12px',
+                color: '#000000',
+                marginBottom: '3px',
+                fontFamily: 'Arial, Helvetica, sans-serif',
+              }}
+            >
+              {formatSpacedNin(ninNumber || '')}
+            </div>
+            <div
+              style={{
+                fontSize: '8.5px',
+                fontStyle: 'italic',
+                color: '#111111',
+                fontFamily: "'Times New Roman', Times, serif",
+              }}
+            >
+              Kindly ensure you scan the barcode to verify the credentials
             </div>
           </div>
         </div>
 
-        {/* ─── HORIZONTAL DIVIDER LINE ─── */}
-        <div style={{ borderTop: '1.5px solid #000000', width: '100%', boxSizing: 'border-box' }} />
-
-        {/* ─── BOTTOM HALF (BACK, UPSIDE DOWN 180° - FILLS SPACE FULLY) ─── */}
+        {/* BACK OF CARD (Page 2) - Exact ID-1 Card Format: 3.37" x 2.125" (452px x 285px) */}
         <div
+          id="hidden-slip-standard-back"
           style={{
-            transform: 'rotate(180deg)',
-            transformOrigin: 'center center',
-            textAlign: 'center',
-            height: '314px',
-            width: '520px',
-            padding: '16px 20px 12px 20px',
+            width: '452px',
+            height: '285px',
+            padding: '16px 20px',
             boxSizing: 'border-box',
             display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
             alignItems: 'center',
-            color: '#000000',
-            fontFamily: 'Arial, Helvetica, sans-serif',
-            overflow: 'hidden',
+            justifyContent: 'center',
+            border: '1.5px solid #000000',
+            borderRadius: '4px',
+            background: '#ffffff',
+            position: 'relative',
           }}
         >
-          {/* DISCLAIMER Header */}
-          <div>
+          <div
+            style={{
+              width: '100%',
+              textAlign: 'center',
+              fontFamily: 'Arial, Helvetica, sans-serif',
+            }}
+          >
             <div
               style={{
-                fontWeight: '900',
-                fontSize: '26px',
-                letterSpacing: '0.5px',
-                textTransform: 'uppercase',
-                lineHeight: '1',
+                fontSize: '17px',
+                fontWeight: 900,
+                letterSpacing: '1px',
+                marginBottom: '3px',
                 color: '#000000',
-                marginBottom: '4px',
               }}
             >
               DISCLAIMER
             </div>
             <div
               style={{
+                fontSize: '10px',
                 fontStyle: 'italic',
-                fontFamily: "Georgia, 'Times New Roman', serif",
-                fontSize: '15px',
-                color: '#111111',
-                lineHeight: '1',
+                color: '#222222',
+                marginBottom: '8px',
+                fontFamily: "'Times New Roman', Times, serif",
               }}
             >
               Trust, but verify
             </div>
+            <div style={{ fontSize: '9.2px', lineHeight: 1.35, color: '#000000', fontWeight: 500 }}>
+              Kindly ensure each time this ID is presented, that you verify the credentials
+            </div>
+            <div style={{ fontSize: '9.2px', lineHeight: 1.35, color: '#000000', fontWeight: 500 }}>
+              using a Government-APPROVED verification resource.
+            </div>
+            <div style={{ fontSize: '9.2px', lineHeight: 1.35, color: '#000000', fontWeight: 500 }}>
+              The details on the front of this NIN Slip must EXACTLY match the
+            </div>
+            <div style={{ fontSize: '9.2px', lineHeight: 1.35, color: '#000000', fontWeight: 500, marginBottom: '8px' }}>
+              verification result.
+            </div>
+
+            <div
+              style={{
+                fontSize: '14px',
+                fontWeight: 900,
+                letterSpacing: '0.5px',
+                marginBottom: '3px',
+                color: '#000000',
+              }}
+            >
+              CAUTION!
+            </div>
+            <div style={{ fontSize: '8.8px', lineHeight: 1.3, color: '#000000' }}>
+              If this NIN was not issued to the person on the front of this document, please DO
+            </div>
+            <div style={{ fontSize: '8.8px', lineHeight: 1.3, color: '#000000' }}>
+              NOT attempt to scan, photocopy or replicate the personal data contained herein.
+            </div>
+            <div style={{ fontSize: '8.8px', lineHeight: 1.3, color: '#000000' }}>
+              You are only permitted to scan the barcode for the purpose of identity verification.
+            </div>
+            <div style={{ fontSize: '8.8px', lineHeight: 1.3, color: '#000000' }}>
+              The FEDERAL GOVERNMENT OF NIGERIA assumes no responsibility for unauthorized use of this document.
+            </div>
           </div>
-
-          {/* Paragraph 1 */}
-          <p
-            style={{
-              fontSize: '12px',
-              lineHeight: '1.35',
-              color: '#000000',
-              margin: '0',
-              maxWidth: '475px',
-            }}
-          >
-            Kindly ensure each time this ID is presented, that you verify the credentials using a Government-APPROVED verification resource.
-            The details on the front of this NIN Slip must EXACTLY match the verification result.
-          </p>
-
-          {/* CAUTION! */}
-          <div
-            style={{
-              fontWeight: '900',
-              fontSize: '22px',
-              letterSpacing: '0.5px',
-              textTransform: 'uppercase',
-              lineHeight: '1',
-              color: '#000000',
-            }}
-          >
-            CAUTION!
-          </div>
-
-          {/* Paragraph 2 */}
-          <p
-            style={{
-              fontSize: '11.5px',
-              lineHeight: '1.35',
-              color: '#000000',
-              margin: '0',
-              maxWidth: '475px',
-            }}
-          >
-            If this NIN was not issued to the person on the front of this document, please DO NOT attempt to scan, photocopy or replicate the personal data contained herein.
-          </p>
-
-          {/* Paragraph 3 */}
-          <p
-            style={{
-              fontSize: '11.5px',
-              lineHeight: '1.3',
-              color: '#000000',
-              margin: '0',
-              maxWidth: '475px',
-            }}
-          >
-            You are only permitted to scan the barcode for the purpose of identity verification.
-          </p>
-
-          {/* Paragraph 4 */}
-          <p
-            style={{
-              fontSize: '11.5px',
-              lineHeight: '1.3',
-              color: '#000000',
-              margin: '0',
-              maxWidth: '480px',
-            }}
-          >
-            The FEDERAL GOVERNMENT of NIGERIA assumes no responsibility if you accept any variance in the scan result or do not scan the 2D barcode overleaf
-          </p>
         </div>
       </div>
 
-      {/* Regular NIMC Slip Template (Exact Official NINS Layout matching sample_regular_long.png) */}
+      {/* Regular NIMC Slip Template (Exact Official NINS Layout matching Screenshot 1) */}
       <div
         id="hidden-slip-regular"
         style={{
           display: 'none',
           position: 'fixed',
-          left: '-9999px',
-          top: 0,
+          left: '0px',
+          top: '0px',
+          zIndex: -99999,
+          pointerEvents: 'none',
+          opacity: 1,
+          visibility: 'visible',
           width: '800px',
           background: '#ffffff',
           border: '2px solid #000000',
@@ -1148,9 +1399,8 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
           {/* Left: Coat of Arms */}
           <div style={{ width: '70px', display: 'flex', alignItems: 'center', justifyContent: 'flex-start' }}>
             <img
-              src="/img/nigeria_coat_of_arms.png"
+              src={coatOfArmsDataUrl}
               alt="Coat of Arms"
-              crossOrigin="anonymous"
               style={{ width: '58px', height: '50px', objectFit: 'contain' }}
             />
           </div>
@@ -1159,7 +1409,7 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
           <div style={{ flex: 1, textAlign: 'center', padding: '0 10px' }}>
             <div
               style={{
-                fontSize: '23px',
+                fontSize: '22px',
                 fontWeight: '800',
                 color: '#000000',
                 letterSpacing: '-0.01em',
@@ -1170,7 +1420,7 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
             </div>
             <div
               style={{
-                fontSize: '16px',
+                fontSize: '15px',
                 fontWeight: '700',
                 color: '#000000',
                 marginTop: '3px',
@@ -1181,7 +1431,7 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
             </div>
             <div
               style={{
-                fontSize: '13.5px',
+                fontSize: '13px',
                 fontWeight: '700',
                 color: '#000000',
                 marginTop: '3px',
@@ -1193,15 +1443,27 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
           </div>
 
           {/* Right: NIMC Official Logo */}
-          <div style={{ width: '80px', display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
-            <svg viewBox="0 0 120 70" width="76" height="46" style={{ display: 'block' }}>
-              <path d="M 12 44 A 48 48 0 0 1 108 44" fill="none" stroke="#2e7d32" strokeWidth="4.5" strokeLinecap="round" />
-              <path d="M 60 4 L 60 16" stroke="#2e7d32" strokeWidth="3" strokeLinecap="round" />
+          <div style={{ width: '85px', display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
+            <svg viewBox="0 0 140 85" width="82" height="50" style={{ display: 'block' }}>
+              <path
+                d="M 15 54 A 55 45 0 0 1 125 54"
+                fill="none"
+                stroke="#15803d"
+                strokeWidth="4.5"
+                strokeLinecap="round"
+              />
+              <path id="archTextRegular" d="M 18 52 A 52 42 0 0 1 122 52" fill="none" />
+              <text fontSize="7.5" fill="#15803d" fontWeight="bold" fontFamily="Arial, sans-serif" letterSpacing="0.2">
+                <textPath href="#archTextRegular" startOffset="50%" textAnchor="middle">
+                  National Identity Management
+                </textPath>
+              </text>
+              <image href={coatOfArmsDataUrl} x="60" y="2" width="20" height="18" />
               <text
-                x="60"
-                y="52"
-                fontSize="28"
-                fontFamily="'Times New Roman', serif"
+                x="70"
+                y="62"
+                fontSize="30"
+                fontFamily="'Times New Roman', Georgia, serif"
                 fontWeight="bold"
                 fontStyle="italic"
                 fill="#008751"
@@ -1209,39 +1471,59 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
               >
                 Nimc
               </text>
+              <text
+                x="70"
+                y="76"
+                fontSize="9.5"
+                fontFamily="Arial, sans-serif"
+                fontWeight="bold"
+                letterSpacing="0.5"
+                fill="#15803d"
+                textAnchor="middle"
+              >
+                Commission
+              </text>
             </svg>
           </div>
         </div>
 
         {/* MAIN CONTENT SECTION (3 Data Columns + 1 Photo Column) */}
-        <div style={{ display: 'flex', height: '215px', borderBottom: '1.5px solid #000000', boxSizing: 'border-box' }}>
-          {/* Column 1: Tracking ID & NIN (Width: 200px) */}
-          <div style={{ width: '200px', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
-            <div style={{ height: '48px', borderBottom: '1px solid #000000', padding: '12px 10px', boxSizing: 'border-box' }}>
-              <span style={{ fontSize: '12.5px', fontWeight: '700', color: '#000000' }}>Tracking ID:</span>
-              <span style={{ fontSize: '12px', fontWeight: '700', color: '#003366', marginLeft: '6px' }}>
-                {displayTrackingId}
+        <div style={{ display: 'flex', height: '190px', borderBottom: '1.5px solid #000000', boxSizing: 'border-box' }}>
+          {/* Column 1: Tracking ID & NIN (Width: 195px) */}
+          <div style={{ width: '195px', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
+            <div
+              style={{
+                height: '47.5px',
+                borderBottom: '1px solid #000000',
+                padding: '0 10px',
+                display: 'flex',
+                alignItems: 'center',
+                boxSizing: 'border-box',
+              }}
+            >
+              <span style={{ fontSize: '12px', fontWeight: '700', color: '#000000' }}>
+                Tracking ID:
               </span>
             </div>
             <div
               style={{
-                height: '48px',
+                height: '47.5px',
                 borderBottom: '1px solid #000000',
-                padding: '12px 10px',
+                padding: '0 10px',
                 boxSizing: 'border-box',
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'space-between',
               }}
             >
-              <span style={{ fontSize: '12.5px', fontWeight: '700', color: '#000000' }}>NIN:</span>
+              <span style={{ fontSize: '12px', fontWeight: '700', color: '#000000', width: '82px', flexShrink: 0 }}>
+                NIN:
+              </span>
               <span
                 style={{
-                  fontSize: '13px',
-                  fontWeight: '900',
+                  fontSize: '12.5px',
+                  fontWeight: '700',
                   color: '#000000',
                   letterSpacing: '0.5px',
-                  paddingRight: '8px',
                 }}
               >
                 {cleanNin || '—'}
@@ -1250,10 +1532,10 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
             <div style={{ flex: 1, background: '#ffffff' }} />
           </div>
 
-          {/* Column 2: Surname, First Name, Middle Name, Gender (Width: 240px) */}
+          {/* Column 2: Surname, First Name, Middle Name, Gender (Width: 235px) */}
           <div
             style={{
-              width: '240px',
+              width: '235px',
               borderLeft: '1.5px solid #000000',
               borderRight: '1.5px solid #000000',
               display: 'flex',
@@ -1263,23 +1545,23 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
           >
             <div
               style={{
-                height: '48px',
+                height: '47.5px',
                 borderBottom: '1px solid #000000',
                 padding: '0 10px',
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'space-between',
                 boxSizing: 'border-box',
               }}
             >
-              <span style={{ fontSize: '12.5px', fontWeight: '700', color: '#000000' }}>Surname:</span>
+              <span style={{ fontSize: '12px', fontWeight: '700', color: '#000000', width: '85px', flexShrink: 0 }}>
+                Surname:
+              </span>
               <span
                 style={{
-                  fontSize: '12.5px',
+                  fontSize: '12px',
                   fontWeight: '700',
-                  color: '#003366',
+                  color: '#000000',
                   textTransform: 'uppercase',
-                  marginRight: '12px',
                 }}
               >
                 {ln || '—'}
@@ -1287,23 +1569,23 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
             </div>
             <div
               style={{
-                height: '48px',
+                height: '47.5px',
                 borderBottom: '1px solid #000000',
                 padding: '0 10px',
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'space-between',
                 boxSizing: 'border-box',
               }}
             >
-              <span style={{ fontSize: '12.5px', fontWeight: '700', color: '#000000' }}>First Name:</span>
+              <span style={{ fontSize: '12px', fontWeight: '700', color: '#000000', width: '85px', flexShrink: 0 }}>
+                First Name:
+              </span>
               <span
                 style={{
-                  fontSize: '12.5px',
+                  fontSize: '12px',
                   fontWeight: '700',
-                  color: '#003366',
+                  color: '#000000',
                   textTransform: 'uppercase',
-                  marginRight: '12px',
                 }}
               >
                 {fn || '—'}
@@ -1311,23 +1593,23 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
             </div>
             <div
               style={{
-                height: '48px',
+                height: '47.5px',
                 borderBottom: '1px solid #000000',
                 padding: '0 10px',
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'space-between',
                 boxSizing: 'border-box',
               }}
             >
-              <span style={{ fontSize: '12.5px', fontWeight: '700', color: '#000000' }}>Middle Name:</span>
+              <span style={{ fontSize: '12px', fontWeight: '700', color: '#000000', width: '85px', flexShrink: 0 }}>
+                Middle Name:
+              </span>
               <span
                 style={{
-                  fontSize: '12.5px',
+                  fontSize: '12px',
                   fontWeight: '700',
-                  color: '#003366',
+                  color: '#000000',
                   textTransform: 'uppercase',
-                  marginRight: '12px',
                 }}
               >
                 {mn || '—'}
@@ -1339,18 +1621,18 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
                 padding: '0 10px',
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'space-between',
                 boxSizing: 'border-box',
               }}
             >
-              <span style={{ fontSize: '12.5px', fontWeight: '700', color: '#000000' }}>Gender:</span>
+              <span style={{ fontSize: '12px', fontWeight: '700', color: '#000000', width: '85px', flexShrink: 0 }}>
+                Gender:
+              </span>
               <span
                 style={{
-                  fontSize: '12.5px',
+                  fontSize: '12px',
                   fontWeight: '700',
-                  color: '#003366',
+                  color: '#000000',
                   textTransform: 'uppercase',
-                  marginRight: '45px',
                 }}
               >
                 {genderCode}
@@ -1363,19 +1645,19 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
             style={{
               flex: 1,
               borderRight: '1.5px solid #000000',
-              padding: '10px 12px',
+              padding: '8px 12px',
               boxSizing: 'border-box',
               display: 'flex',
               flexDirection: 'column',
             }}
           >
-            <div style={{ fontSize: '12.5px', fontWeight: '700', color: '#000000', marginBottom: '6px' }}>Address:</div>
+            <div style={{ fontSize: '12px', fontWeight: '700', color: '#000000', marginBottom: '4px' }}>Address:</div>
             <div
               style={{
-                fontSize: '11px',
+                fontSize: '10.5px',
                 fontWeight: '600',
                 color: '#000000',
-                lineHeight: '1.35',
+                lineHeight: '1.3',
                 textTransform: 'uppercase',
               }}
             >
@@ -1383,10 +1665,10 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
             </div>
           </div>
 
-          {/* Column 4: Passport Photo (Width: 155px) */}
+          {/* Column 4: Passport Photo (Width: 145px) */}
           <div
             style={{
-              width: '155px',
+              width: '145px',
               height: '100%',
               boxSizing: 'border-box',
               overflow: 'hidden',
@@ -1410,7 +1692,7 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
                   alignItems: 'center',
                   justifyContent: 'center',
                   color: '#9ca3af',
-                  fontSize: '12px',
+                  fontSize: '11px',
                   fontWeight: 'bold',
                 }}
               >
@@ -1433,7 +1715,7 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
         </div>
 
         {/* FOOTER CONTACTS SECTION */}
-        <div style={{ display: 'flex', height: '72px', boxSizing: 'border-box' }}>
+        <div style={{ display: 'flex', height: '68px', boxSizing: 'border-box' }}>
           {/* Contact 1: Helpdesk Email */}
           <div
             style={{
@@ -1443,15 +1725,15 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              padding: '6px',
+              padding: '4px',
               boxSizing: 'border-box',
             }}
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1e3a8a" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1e3a8a" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
               <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
             </svg>
-            <span style={{ fontSize: '11px', fontWeight: '700', color: '#000000', marginTop: '5px' }}>
+            <span style={{ fontSize: '10.5px', fontWeight: '700', color: '#000000', marginTop: '4px' }}>
               helpdesk@nimc.gov.ng
             </span>
           </div>
@@ -1465,16 +1747,16 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              padding: '6px',
+              padding: '4px',
               boxSizing: 'border-box',
             }}
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#0284c7" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0284c7" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="12" cy="12" r="10" />
               <line x1="2" y1="12" x2="22" y2="12" />
               <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
             </svg>
-            <span style={{ fontSize: '11px', fontWeight: '700', color: '#000000', marginTop: '5px' }}>
+            <span style={{ fontSize: '10.5px', fontWeight: '700', color: '#000000', marginTop: '4px' }}>
               www.nimc.gov.ng
             </span>
           </div>
@@ -1482,7 +1764,7 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
           {/* Contact 3: Telephone */}
           <div
             style={{
-              width: '22%',
+              width: '23%',
               borderRight: '1.5px solid #000000',
               display: 'flex',
               flexDirection: 'column',
@@ -1493,13 +1775,13 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
               textAlign: 'center',
             }}
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#16a34a" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#16a34a" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
             </svg>
-            <span style={{ fontSize: '10.5px', fontWeight: '700', color: '#000000', marginTop: '4px' }}>
+            <span style={{ fontSize: '10px', fontWeight: '700', color: '#000000', marginTop: '3px' }}>
               0700-CALL-NIMC
             </span>
-            <span style={{ fontSize: '9.5px', fontWeight: '700', color: '#000000', marginTop: '1px' }}>
+            <span style={{ fontSize: '9px', fontWeight: '700', color: '#000000', marginTop: '1px' }}>
               (0700-2255-646)
             </span>
           </div>
@@ -1517,7 +1799,7 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
               textAlign: 'center',
             }}
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ea580c" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#ea580c" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <line x1="3" y1="21" x2="21" y2="21" />
               <line x1="3" y1="10" x2="21" y2="10" />
               <path d="M12 3l9 7H3l9-7z" />
@@ -1526,421 +1808,503 @@ export function VerifyResultCard({ data, onReset }: VerifyResultCardProps) {
               <line x1="14" y1="10" x2="14" y2="21" />
               <line x1="18" y1="10" x2="18" y2="21" />
             </svg>
-            <span style={{ fontSize: '11px', fontWeight: '700', color: '#000000', marginTop: '3px' }}>
+            <span style={{ fontSize: '10.5px', fontWeight: '700', color: '#000000', marginTop: '2px' }}>
               National Identity Management Commission
             </span>
-            <span style={{ fontSize: '7.8px', color: '#222222', marginTop: '2px', lineHeight: '1.2' }}>
+            <span style={{ fontSize: '7.5px', color: '#222222', marginTop: '1px', lineHeight: '1.2' }}>
               11, Sokode Crescent, Off Dalaba Street, Zone 5 Wuse, Abuja Nigeria
             </span>
           </div>
         </div>
       </div>
 
-      {/* VNIN Slip Template (Executive Virtual NIN Verification Certificate) */}
+      {/* VNIN Slip Template (Exact Official NIMC "Verification-as-a-Service" Layout matching Screenshot 2) */}
       <div
         id="hidden-slip-vnin"
         style={{
           display: 'none',
           position: 'fixed',
-          left: '-9999px',
-          top: 0,
-          width: '640px',
+          left: '0px',
+          top: '0px',
+          zIndex: -99999,
+          pointerEvents: 'none',
+          opacity: 1,
+          visibility: 'visible',
+          width: '800px',
           background: '#ffffff',
-          border: '2px solid #5b21b6',
           boxSizing: 'border-box',
           fontFamily: 'Arial, Helvetica, sans-serif',
           color: '#000000',
           overflow: 'hidden',
           flexDirection: 'column',
+          padding: '24px 28px 20px 28px',
         }}
       >
-        {/* Background Watermark Coat of Arms */}
-        <div
+        {/* Repeating Diagonal Watermark: Agent Code */}
+        <svg
+          width="100%"
+          height="100%"
           style={{
             position: 'absolute',
-            top: '50%',
-            left: '50%',
-            transform: 'translate(-50%, -50%)',
-            width: '240px',
-            height: '240px',
-            opacity: 0.07,
+            inset: 0,
             pointerEvents: 'none',
             zIndex: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
+            opacity: 0.08,
           }}
         >
-          <img
-            src="/img/nigeria_coat_of_arms.png"
-            alt=""
-            crossOrigin="anonymous"
-            style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-          />
-        </div>
+          <defs>
+            <pattern
+              id="vninWatermarkPattern"
+              width="240"
+              height="130"
+              patternTransform="rotate(-28)"
+              patternUnits="userSpaceOnUse"
+            >
+              <text
+                x="15"
+                y="45"
+                fontSize="20"
+                fontWeight="900"
+                fontFamily="Arial, sans-serif"
+                fill="#000000"
+                letterSpacing="1.5"
+              >
+                {vninAgentId}
+              </text>
+              <text
+                x="135"
+                y="110"
+                fontSize="20"
+                fontWeight="900"
+                fontFamily="Arial, sans-serif"
+                fill="#000000"
+                letterSpacing="1.5"
+              >
+                {vninAgentId}
+              </text>
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill="url(#vninWatermarkPattern)" />
+        </svg>
 
-        {/* Content Layer */}
+        {/* Content Container (Above Watermark) */}
         <div style={{ position: 'relative', zIndex: 1, width: '100%' }}>
-          {/* Header */}
-          <div
-            style={{
-              padding: '14px 20px',
-              background: '#fcfaff',
-              borderBottom: '2px solid #6d28d9',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              boxSizing: 'border-box',
-            }}
-          >
-            {/* Left: Coat of Arms */}
-            <div style={{ width: '55px', display: 'flex', alignItems: 'center' }}>
-              <img
-                src="/img/nigeria_coat_of_arms.png"
-                alt="Coat of Arms"
-                crossOrigin="anonymous"
-                style={{ width: '52px', height: '46px', objectFit: 'contain' }}
+          {/* Top Center: NIMC Official Logo + Verification-as-a-Service Title */}
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+            <svg viewBox="0 0 140 85" width="100" height="60" style={{ display: 'block' }}>
+              <path
+                d="M 15 54 A 55 45 0 0 1 125 54"
+                fill="none"
+                stroke="#15803d"
+                strokeWidth="4.5"
+                strokeLinecap="round"
               />
-            </div>
+              <path id="archTextVnin" d="M 18 52 A 52 42 0 0 1 122 52" fill="none" />
+              <text fontSize="7.5" fill="#15803d" fontWeight="bold" fontFamily="Arial, sans-serif" letterSpacing="0.2">
+                <textPath href="#archTextVnin" startOffset="50%" textAnchor="middle">
+                  National Identity Management
+                </textPath>
+              </text>
+              <image href={coatOfArmsDataUrl} x="60" y="2" width="20" height="18" />
+              <text
+                x="70"
+                y="62"
+                fontSize="32"
+                fontFamily="'Times New Roman', Georgia, serif"
+                fontWeight="bold"
+                fontStyle="italic"
+                fill="#008751"
+                textAnchor="middle"
+              >
+                Nimc
+              </text>
+              <text
+                x="70"
+                y="77"
+                fontSize="10"
+                fontFamily="Arial, sans-serif"
+                fontWeight="bold"
+                letterSpacing="0.5"
+                fill="#15803d"
+                textAnchor="middle"
+              >
+                Commission
+              </text>
+            </svg>
 
-            {/* Center: Official Titles */}
-            <div style={{ flex: 1, textAlign: 'center', padding: '0 10px' }}>
-              <div
-                style={{
-                  fontSize: '15px',
-                  fontWeight: '900',
-                  color: '#1e1b4b',
-                  letterSpacing: '0.5px',
-                  textTransform: 'uppercase',
-                }}
-              >
-                Federal Republic of Nigeria
-              </div>
-              <div
-                style={{
-                  fontSize: '11.5px',
-                  fontWeight: '700',
-                  color: '#4338ca',
-                  letterSpacing: '0.3px',
-                  marginTop: '2px',
-                  textTransform: 'uppercase',
-                }}
-              >
-                National Identity Management Commission
-              </div>
-              <div
-                style={{
-                  fontSize: '13px',
-                  fontWeight: '900',
-                  color: '#6d28d9',
-                  letterSpacing: '0.8px',
-                  marginTop: '3px',
-                  textTransform: 'uppercase',
-                }}
-              >
-                Virtual NIN (vNIN) Verification Slip
-              </div>
-            </div>
-
-            {/* Right: QR Code */}
-            <div style={{ textAlign: 'center' }}>
-              <div
-                style={{
-                  width: '62px',
-                  height: '62px',
-                  border: '1px solid #6d28d9',
-                  background: '#ffffff',
-                  padding: '2px',
-                  boxSizing: 'border-box',
-                }}
-              >
-                <img
-                  src={qrImageSrc}
-                  alt="QR Code"
-                  crossOrigin="anonymous"
-                  style={{ width: '100%', height: '100%', display: 'block' }}
-                />
-              </div>
-              <span
-                style={{
-                  fontSize: '8px',
-                  fontWeight: '800',
-                  color: '#6d28d9',
-                  letterSpacing: '0.5px',
-                  marginTop: '2px',
-                  display: 'block',
-                }}
-              >
-                SECURE QR
-              </span>
+            <div
+              style={{
+                fontSize: '20px',
+                fontWeight: '800',
+                color: '#000000',
+                marginTop: '4px',
+                letterSpacing: '-0.01em',
+              }}
+            >
+              Verification-as-a-Service
             </div>
           </div>
 
-          {/* Citizen Demographics Row */}
+          {/* Middle Row: Mini ID Card (Left) + Large Names (Center) + Large QR Code (Right) */}
           <div
             style={{
-              padding: '16px 20px',
               display: 'flex',
-              alignItems: 'flex-start',
-              gap: '18px',
-              borderBottom: '1px solid #e9d5ff',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginTop: '16px',
+              padding: '0 6px',
               boxSizing: 'border-box',
             }}
           >
-            {/* Passport Photo */}
+            {/* Part 1: Mini ID Card Preview */}
             <div
               style={{
-                width: '100px',
-                height: '125px',
-                border: '1.5px solid #6d28d9',
-                borderRadius: '6px',
-                overflow: 'hidden',
-                background: '#f3f4f6',
-                flexShrink: 0,
-                boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
+                width: '255px',
+                height: '148px',
+                border: '1px solid #e2e8f0',
+                boxShadow: '0 1px 4px rgba(0,0,0,0.06)',
+                background: '#ffffff',
+                borderRadius: '4px',
+                padding: '7px 9px',
+                boxSizing: 'border-box',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                position: 'relative',
               }}
             >
-              {photoSrc ? (
+              {/* Mini Card Header */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ width: '26px' }} />
                 <img
-                  src={photoSrc}
-                  alt="Citizen"
-                  crossOrigin="anonymous"
-                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                  src={coatOfArmsDataUrl}
+                  alt="Coat of Arms"
+                  style={{ width: '22px', height: '19px', objectFit: 'contain' }}
                 />
-              ) : (
-                <div
-                  style={{
-                    width: '100%',
-                    height: '100%',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: '#9ca3af',
-                    fontSize: '11px',
-                    fontWeight: 'bold',
-                  }}
-                >
-                  PASSPORT
-                </div>
-              )}
-            </div>
-
-            {/* Details Column */}
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <div>
-                <div
-                  style={{
-                    fontSize: '9.5px',
-                    fontWeight: '700',
-                    color: '#6b7280',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.3px',
-                  }}
-                >
-                  Full Name / Nom Complet
-                </div>
-                <div
-                  style={{
-                    fontSize: '16px',
-                    fontWeight: '900',
-                    color: '#111827',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.2px',
-                    marginTop: '1px',
-                  }}
-                >
-                  {[ln, fn, mn].filter(Boolean).join(' ') || '—'}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <span style={{ fontSize: '9px', fontWeight: '800', color: '#000000' }}>NGA</span>
+                  {qrImageSrc ? (
+                    <img
+                      src={qrImageSrc}
+                      alt="QR"
+                      style={{ width: '22px', height: '22px', display: 'block' }}
+                    />
+                  ) : null}
                 </div>
               </div>
 
-              <div style={{ display: 'flex', gap: '20px' }}>
-                <div>
+              {/* Mini Card Body: Photo + Details */}
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '2px' }}>
+                {/* Photo */}
+                <div
+                  style={{
+                    width: '60px',
+                    height: '74px',
+                    border: '1px solid #d1d5db',
+                    overflow: 'hidden',
+                    background: '#f3f4f6',
+                    flexShrink: 0,
+                  }}
+                >
+                  {photoSrc ? (
+                    <img
+                      src={photoSrc}
+                      alt="Citizen"
+                      crossOrigin="anonymous"
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  ) : (
+                    <div style={{ width: '100%', height: '100%', background: '#e5e7eb' }} />
+                  )}
+                </div>
+
+                {/* Details */}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: '7px', color: '#4b5563', fontWeight: '600', lineHeight: 1 }}>
+                    Surname/Nom
+                  </div>
                   <div
                     style={{
-                      fontSize: '9.5px',
-                      fontWeight: '700',
-                      color: '#6b7280',
+                      fontSize: '10.5px',
+                      fontWeight: '800',
+                      color: '#000000',
                       textTransform: 'uppercase',
+                      marginBottom: '3px',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
                     }}
                   >
+                    {ln || '—'}
+                  </div>
+
+                  <div style={{ fontSize: '7px', color: '#4b5563', fontWeight: '600', lineHeight: 1 }}>
+                    Given Names/Prenoms
+                  </div>
+                  <div
+                    style={{
+                      fontSize: '10.5px',
+                      fontWeight: '800',
+                      color: '#000000',
+                      textTransform: 'uppercase',
+                      marginBottom: '3px',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {[fn, mn].filter(Boolean).join(' ') || '—'}
+                  </div>
+
+                  <div style={{ fontSize: '7px', color: '#4b5563', fontWeight: '600', lineHeight: 1 }}>
                     Date of Birth
                   </div>
-                  <div style={{ fontSize: '13px', fontWeight: '800', color: '#111827', marginTop: '1px' }}>
+                  <div style={{ fontSize: '10.5px', fontWeight: '800', color: '#000000' }}>
                     {formatDobToNimc(dob)}
                   </div>
                 </div>
-
-                <div>
-                  <div
-                    style={{
-                      fontSize: '9.5px',
-                      fontWeight: '700',
-                      color: '#6b7280',
-                      textTransform: 'uppercase',
-                    }}
-                  >
-                    Gender
-                  </div>
-                  <div style={{ fontSize: '13px', fontWeight: '800', color: '#111827', marginTop: '1px' }}>
-                    {genderCode === 'F' ? 'FEMALE (F)' : 'MALE (M)'}
-                  </div>
-                </div>
-
-                <div>
-                  <div
-                    style={{
-                      fontSize: '9.5px',
-                      fontWeight: '700',
-                      color: '#6b7280',
-                      textTransform: 'uppercase',
-                    }}
-                  >
-                    Nationality
-                  </div>
-                  <div style={{ fontSize: '13px', fontWeight: '800', color: '#111827', marginTop: '1px' }}>
-                    {nationality || 'NIGERIAN'}
-                  </div>
-                </div>
               </div>
 
-              <div style={{ display: 'flex', gap: '20px' }}>
-                <div>
-                  <div
-                    style={{
-                      fontSize: '9.5px',
-                      fontWeight: '700',
-                      color: '#6b7280',
-                      textTransform: 'uppercase',
-                    }}
-                  >
-                    Telephone
-                  </div>
-                  <div style={{ fontSize: '12px', fontWeight: '700', color: '#111827', marginTop: '1px' }}>
-                    {phone || '—'}
-                  </div>
-                </div>
-
-                {(stateOrigin || lgaOrigin) && (
-                  <div>
-                    <div
-                      style={{
-                        fontSize: '9.5px',
-                        fontWeight: '700',
-                        color: '#6b7280',
-                        textTransform: 'uppercase',
-                      }}
-                    >
-                      State / LGA of Origin
-                    </div>
-                    <div style={{ fontSize: '12px', fontWeight: '700', color: '#111827', marginTop: '1px' }}>
-                      {[lgaOrigin, stateOrigin ? `${stateOrigin} STATE` : ''].filter(Boolean).join(', ')}
-                    </div>
-                  </div>
-                )}
+              {/* Mini Card Footer */}
+              <div
+                style={{
+                  fontSize: '6.5px',
+                  color: '#4b5563',
+                  textAlign: 'center',
+                  fontWeight: '600',
+                  marginTop: '2px',
+                }}
+              >
+                This document has been verified by NIMC
               </div>
             </div>
-          </div>
 
-          {/* VIRTUAL NIN (vNIN) HIGHLIGHT BOX */}
-          <div style={{ padding: '14px 20px', boxSizing: 'border-box' }}>
+            {/* Part 2: Center Large Details */}
+            <div style={{ flex: 1, padding: '0 24px', boxSizing: 'border-box' }}>
+              <div style={{ marginBottom: '18px' }}>
+                <div
+                  style={{
+                    fontSize: '13px',
+                    fontWeight: '700',
+                    color: '#1f2937',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.2px',
+                  }}
+                >
+                  Surname/Nom
+                </div>
+                <div
+                  style={{
+                    fontSize: '24px',
+                    fontWeight: '900',
+                    color: '#000000',
+                    textTransform: 'uppercase',
+                    lineHeight: '1.15',
+                    marginTop: '2px',
+                  }}
+                >
+                  {ln || '—'}
+                </div>
+              </div>
+
+              <div>
+                <div
+                  style={{
+                    fontSize: '13px',
+                    fontWeight: '700',
+                    color: '#1f2937',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.2px',
+                  }}
+                >
+                  Given Names/Prenoms
+                </div>
+                <div
+                  style={{
+                    fontSize: '24px',
+                    fontWeight: '900',
+                    color: '#000000',
+                    textTransform: 'uppercase',
+                    lineHeight: '1.15',
+                    marginTop: '2px',
+                  }}
+                >
+                  {[fn, mn].filter(Boolean).join(' ') || '—'}
+                </div>
+              </div>
+            </div>
+
+            {/* Part 3: Large QR Code */}
             <div
               style={{
-                background: '#f5f3ff',
-                border: '2px dashed #7c3aed',
-                borderRadius: '8px',
-                padding: '12px 16px',
-                textAlign: 'center',
-                boxSizing: 'border-box',
+                width: '185px',
+                height: '185px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
               }}
             >
-              <div
-                style={{
-                  fontSize: '11px',
-                  fontWeight: '800',
-                  color: '#6d28d9',
-                  letterSpacing: '1px',
-                  textTransform: 'uppercase',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                }}
-              >
-                <span>🔒</span>
-                <span>Virtual National Identification Number (vNIN)</span>
-              </div>
-              <div
-                style={{
-                  fontSize: '24px',
-                  fontWeight: '900',
-                  color: '#4c1d95',
-                  fontFamily: 'Courier, monospace',
-                  letterSpacing: '3px',
-                  marginTop: '4px',
-                  lineHeight: '1.2',
-                }}
-              >
-                {formattedVnin}
-              </div>
-              <div
-                style={{
-                  fontSize: '9px',
-                  fontWeight: '600',
-                  color: '#5b21b6',
-                  marginTop: '4px',
-                  letterSpacing: '0.2px',
-                }}
-              >
-                Authentic Tokenized Credential • Encrypted Citizen ID • NDPR Privacy Compliant
-              </div>
+              {qrImageSrc ? (
+                <img
+                  src={qrImageSrc}
+                  alt="Official Verification QR Code"
+                  crossOrigin="anonymous"
+                  style={{ width: '180px', height: '180px', display: 'block' }}
+                />
+              ) : null}
             </div>
           </div>
 
-          {/* Verification Metadata Row */}
-          <div
+          {/* Part 4: Bottom Table (Verification Log Bar) */}
+          <table
             style={{
-              padding: '0 20px 10px 20px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              fontSize: '10px',
-              color: '#4b5563',
+              width: '100%',
+              borderCollapse: 'collapse',
+              marginTop: '22px',
               boxSizing: 'border-box',
             }}
           >
-            <div>
-              <span style={{ fontWeight: '700', color: '#1f2937' }}>Tracking Ref:</span> {displayTrackingId}
-            </div>
-            <div>
-              <span style={{ fontWeight: '700', color: '#1f2937' }}>Issue Date:</span> {getFormattedIssueDate()}
-            </div>
-            <div style={{ color: '#059669', fontWeight: '800' }}>
-              ● STATUS: VALID &amp; VERIFIED
-            </div>
-          </div>
-
-          {/* Footer Notice */}
-          <div
-            style={{
-              padding: '8px 20px',
-              background: '#f9fafb',
-              borderTop: '1px solid #e5e7eb',
-              fontSize: '8.5px',
-              lineHeight: '1.35',
-              color: '#4b5563',
-              textAlign: 'center',
-              boxSizing: 'border-box',
-            }}
-          >
-            <div>
-              This Virtual NIN Verification Slip serves as legitimate verification proof in accordance with NIMC regulations and Nigeria Data Protection Regulation (NDPR) guidelines.
-            </div>
-            <div style={{ marginTop: '2px', fontWeight: '700', color: '#374151' }}>
-              National Identity Management Commission • www.nimc.gov.ng • helpdesk@nimc.gov.ng • 0700-2255-646
-            </div>
-          </div>
+            <thead>
+              <tr style={{ background: '#d1d5db' }}>
+                <th
+                  style={{
+                    border: '1px solid #9ca3af',
+                    padding: '6px 4px',
+                    fontSize: '11px',
+                    fontWeight: '800',
+                    color: '#000000',
+                    textAlign: 'center',
+                    width: '18%',
+                  }}
+                >
+                  TimeStamp
+                </th>
+                <th
+                  style={{
+                    border: '1px solid #9ca3af',
+                    padding: '6px 4px',
+                    fontSize: '11px',
+                    fontWeight: '800',
+                    color: '#000000',
+                    textAlign: 'center',
+                    width: '32%',
+                  }}
+                >
+                  Transactior ID
+                </th>
+                <th
+                  style={{
+                    border: '1px solid #9ca3af',
+                    padding: '6px 4px',
+                    fontSize: '11px',
+                    fontWeight: '800',
+                    color: '#000000',
+                    textAlign: 'center',
+                    width: '16%',
+                  }}
+                >
+                  Verification Type
+                </th>
+                <th
+                  style={{
+                    border: '1px solid #9ca3af',
+                    padding: '6px 4px',
+                    fontSize: '11px',
+                    fontWeight: '800',
+                    color: '#000000',
+                    textAlign: 'center',
+                    width: '16%',
+                  }}
+                >
+                  Verification Status
+                </th>
+                <th
+                  style={{
+                    border: '1px solid #9ca3af',
+                    padding: '6px 4px',
+                    fontSize: '11px',
+                    fontWeight: '800',
+                    color: '#000000',
+                    textAlign: 'center',
+                    width: '18%',
+                  }}
+                >
+                  Verification Agent ID
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr style={{ background: '#ffffff' }}>
+                <td
+                  style={{
+                    border: '1px solid #9ca3af',
+                    padding: '8px 4px',
+                    fontSize: '11px',
+                    fontWeight: '600',
+                    color: '#000000',
+                    textAlign: 'center',
+                    fontFamily: 'monospace, Arial',
+                  }}
+                >
+                  {formattedTimestamp}
+                </td>
+                <td
+                  style={{
+                    border: '1px solid #9ca3af',
+                    padding: '8px 4px',
+                    fontSize: '11px',
+                    fontWeight: '600',
+                    color: '#000000',
+                    textAlign: 'center',
+                    fontFamily: 'monospace, Arial',
+                  }}
+                >
+                  {vninTransactionId}
+                </td>
+                <td
+                  style={{
+                    border: '1px solid #9ca3af',
+                    padding: '8px 4px',
+                    fontSize: '11px',
+                    fontWeight: '800',
+                    color: '#000000',
+                    textAlign: 'center',
+                  }}
+                >
+                  TOKEN
+                </td>
+                <td
+                  style={{
+                    border: '1px solid #9ca3af',
+                    padding: '8px 4px',
+                    fontSize: '11px',
+                    fontWeight: '800',
+                    color: '#000000',
+                    textAlign: 'center',
+                  }}
+                >
+                  OK
+                </td>
+                <td
+                  style={{
+                    border: '1px solid #9ca3af',
+                    padding: '8px 4px',
+                    fontSize: '11px',
+                    fontWeight: '700',
+                    color: '#000000',
+                    textAlign: 'center',
+                    fontFamily: 'monospace, Arial',
+                  }}
+                >
+                  {vninAgentId}
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </div>
   );
 }
+

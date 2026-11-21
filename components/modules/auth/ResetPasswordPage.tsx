@@ -14,6 +14,7 @@ export function ResetPasswordPage() {
   const [isLoading, setIsLoading] = React.useState(false);
   const [sessionChecked, setSessionChecked] = React.useState(false);
   const [isRecoveryReady, setIsRecoveryReady] = React.useState(false);
+  const [targetEmail, setTargetEmail] = React.useState<string | null>(null);
   const router = useRouter();
 
   React.useEffect(() => {
@@ -25,6 +26,9 @@ export function ResetPasswordPage() {
       if (event === 'PASSWORD_RECOVERY' || (session && session.user)) {
         setIsRecoveryReady(true);
         setSessionChecked(true);
+        if (session?.user?.email) {
+          setTargetEmail(session.user.email);
+        }
       }
     });
 
@@ -32,6 +36,9 @@ export function ResetPasswordPage() {
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (!mounted) return;
+        if (session?.user?.email) {
+          setTargetEmail(session.user.email);
+        }
 
         // Check if hash or query parameters contain recovery indicators
         const hash = typeof window !== 'undefined' ? window.location.hash : '';
@@ -139,9 +146,15 @@ export function ResetPasswordPage() {
               <h3 className="text-lg font-black text-gray-900 leading-tight">
                 Create New Password
               </h3>
-              <p className="text-xs text-gray-500 mt-1">
-                Enter your new password below to regain account access.
-              </p>
+              {targetEmail ? (
+                <p className="text-xs text-gray-600 mt-1">
+                  Setting new password for <span className="font-bold text-[#008751]">{targetEmail}</span>
+                </p>
+              ) : (
+                <p className="text-xs text-gray-500 mt-1">
+                  Enter your new password below to regain account access.
+                </p>
+              )}
             </div>
 
             {errorMessage && (

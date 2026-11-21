@@ -67,7 +67,47 @@ export function IpeClearancePage() {
     } catch {}
   }, []);
 
-  const isAdmin = currentUser?.email === 'brinoekanem@gmail.com' || currentUser?.role === 'admin';
+  // Auto-connect to Special IPE (READY FOR ABIS) or Standard IPE from URL parameters
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const tid = params.get('tracking_id') || params.get('trackingId') || params.get('tid');
+      const sessionParam = params.get('session');
+      const categoryParam = params.get('category');
+      const typeParam = params.get('type');
+
+      if (tid) {
+        setTrackingId(tid.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 25));
+      }
+
+      // Check if this record is ready for ABIS or requested special IPE
+      const isAbisRecord =
+        (categoryParam && /abis/i.test(categoryParam)) ||
+        (typeParam && /abis/i.test(typeParam)) ||
+        sessionParam === 'special';
+
+      if (isAbisRecord) {
+        setActiveSession('special');
+        if (categoryParam && /abis/i.test(categoryParam)) {
+          setCategory('READY FOR ABIS');
+        } else if (categoryParam && /block/i.test(categoryParam)) {
+          setCategory('BLOCKED IPE');
+        } else if (categoryParam && /hit/i.test(categoryParam)) {
+          setCategory('HIT IPE');
+        } else {
+          setCategory('READY FOR ABIS');
+        }
+      } else if (sessionParam === 'standard') {
+        setActiveSession('standard');
+      }
+    } catch (e) {
+      console.warn('Error reading IPE query params:', e);
+    }
+  }, []);
+
+  const normalizedEmail = (currentUser?.email || '').toLowerCase().trim();
+  const isAdmin = normalizedEmail === 'brinoekanem@gmail.com' || currentUser?.role === 'admin';
   const isOperator = currentUser?.role === 'operator';
   const isAgent = !isAdmin && (currentUser?.role === 'agent' || !isOperator);
   const ipeCost = isAdmin ? 350 : (isAgent ? 600 : 1500);
@@ -94,11 +134,21 @@ export function IpeClearancePage() {
           query = query.eq('user_id', currentUser.id);
         } else if (currentUser?.email) {
           query = query.eq('user_email', currentUser.email);
+        } else {
+          setHistoryRows([]);
+          return [];
         }
       }
       const { data } = await query;
-      setHistoryRows(data || []);
-      return data || [];
+      let rows = data || [];
+      if (!isAdmin) {
+        rows = rows.filter((r: any) =>
+          (currentUser?.id && r.user_id === currentUser.id) ||
+          (currentUser?.email && (r.user_email || '').toLowerCase().trim() === (currentUser.email || '').toLowerCase().trim())
+        );
+      }
+      setHistoryRows(rows);
+      return rows;
     } catch (e) {
       console.warn('IPE history load error:', e);
       return [];

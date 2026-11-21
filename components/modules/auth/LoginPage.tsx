@@ -19,7 +19,7 @@ export function LoginPage() {
       const isTimeout = sessionStorage.getItem('portal_inactivity_logout');
       if (isTimeout === 'true') {
         setSessionTimedOut(true);
-        // Clear immediately so refreshing or manual revisit does not persist the banner
+        // Clean up from sessionStorage after detecting so refresh/normal navigation doesn't show it again
         sessionStorage.removeItem('portal_inactivity_logout');
       }
     }
@@ -42,6 +42,28 @@ export function LoginPage() {
           localStorage.setItem('portal_last_activity_timestamp', Date.now().toString());
           sessionStorage.removeItem('portal_inactivity_logout');
         }
+        try {
+          const { data: existing } = await supabase
+            .from('users')
+            .select('id')
+            .eq('id', data.user.id)
+            .maybeSingle();
+
+          if (!existing) {
+            const fullName = data.user.user_metadata?.full_name || values.email.trim().split('@')[0];
+            await supabase.from('users').upsert({
+              id: data.user.id,
+              email: values.email.trim(),
+              full_name: fullName,
+              role: 'agent',
+              wallet_balance: 0.0,
+              password_hash: 'supabase_auth',
+              is_active: true,
+            });
+          }
+        } catch (e) {
+          console.warn('Post-login profile check:', e);
+        }
         router.push('/dashboard');
       }
     } catch {
@@ -52,7 +74,7 @@ export function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-[#004d2e] via-[#007a47] to-[#00a85a] p-4 font-sans">
+    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-[#004d2e] via-[#007a47] to-[#00a85a] px-4 py-8 sm:py-12 font-sans">
       <div className="w-full max-w-[420px] rounded-2xl bg-white p-6 sm:p-7 shadow-xl border border-white/20">
         {/* Brand Header */}
         <div className="flex flex-col items-center gap-1.5 mb-4">

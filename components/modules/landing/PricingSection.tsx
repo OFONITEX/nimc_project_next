@@ -9,7 +9,7 @@ export function PricingSection() {
   const plans = [
     {
       title: 'Identity Verification',
-      price: '₦200',
+      price: '₦150',
       period: '/ lookup',
       desc: 'Standard NIN, BVN, Phone & Demographic verifications.',
       features: [
@@ -21,18 +21,18 @@ export function PricingSection() {
       popular: true,
       buttonText: 'SignUp',
       href: '/signup',
-      badge: 'Flat Rate',
+      badge: 'Agent Rate',
     },
     {
       title: 'NIN Validation',
-      price: '₦1,500',
+      price: '₦1,000',
       period: '/ request',
       desc: 'No Record, SIM Linkage, Photo Error & Modification Validation.',
       features: [
-        'Fixed ₦1,500 Rate for All Validation Types',
-        'Includes Modification Validation (₦1,500)',
+        'Fixed ₦1,000 Rate for All Validation Types',
+        'Includes Modification Validation (₦1,000)',
         '2–3 Days Fast Processing',
-        'Live Reference Code Status Tracker',
+        'Reference Code Status Tracker',
       ],
       popular: false,
       buttonText: 'Submit Validation',
@@ -40,11 +40,11 @@ export function PricingSection() {
     },
     {
       title: 'NIN Personalization',
-      price: '₦1,000',
+      price: '₦300',
       period: '/ slip',
       desc: 'Generate personalized NIN slips using NIMC Tracking ID.',
       features: [
-        'Fast ₦1,000 Personalization Processing',
+        'Fast ₦300 Personalization Processing',
         'Supports Premium, Standard & Regular Slips',
         'V2 Status Check with Direct Download URL',
         '24/7 Dedicated Support',

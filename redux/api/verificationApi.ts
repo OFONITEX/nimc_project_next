@@ -14,16 +14,43 @@ export interface VerifyPayload {
   bvn?: string;
   slip_type?: string;
   download_type?: string;
+  download_only?: boolean;
+  slip_download?: boolean;
+  is_redownload?: boolean;
 }
 
 export const verificationApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({
     verifyIdentity: builder.mutation<ApiResponse<NinVerificationData | BvnVerificationData>, VerifyPayload>({
-      query: (payload) => ({
-        url: 'api/verify',
-        method: 'POST',
-        body: payload,
-      }),
+      query: (payload) => {
+        const body: Record<string, unknown> = {
+          ...payload,
+          service: payload.verification_type === 'demo' ? 'demographic' : payload.verification_type,
+          verification_type: payload.verification_type,
+          slip_type: payload.slip_type || 'premium',
+        };
+        if (payload.phone_number) {
+          body.phone = payload.phone_number;
+          body.number = payload.phone_number;
+        }
+        if (payload.nin) {
+          body.number = payload.nin;
+        }
+        if (payload.bvn) {
+          body.number = payload.bvn;
+        }
+        if (payload.firstname) {
+          body.first_name = payload.firstname;
+        }
+        if (payload.lastname) {
+          body.last_name = payload.lastname;
+        }
+        return {
+          url: 'api/verify',
+          method: 'POST',
+          body,
+        };
+      },
       invalidatesTags: ['VerificationHistory', 'User'],
     }),
 

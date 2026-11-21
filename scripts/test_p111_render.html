@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Premium Slip Test Calibrated V3</title>
+    <style>
+        @font-face {
+            font-family: "OCR-B 10 BT";
+            src: url("https://fonts.cdnfonts.com/s/14160/OCR-b___.woff") format("woff");
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            background-color: #fff;
+            font-family: 'Helvetica', Arial, sans-serif;
+        }
+
+        #pdf-wrapper {
+            width: 210mm;
+            margin: 0 auto;
+            background: #fff;
+        }
+
+        .slip-container {
+            width: 210mm;
+            height: 297mm;
+            margin: 0 auto;
+            position: relative;
+            overflow: hidden;
+            background: #fff;
+        }
+
+        .background-image {
+            width: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+            display: block;
+        }
+
+        .text-field {
+            position: absolute;
+            font-family: "OCR-B 10 BT", monospace, sans-serif;
+            font-weight: 700;
+            color: #000;
+            z-index: 2;
+            margin: 0;
+            padding: 0;
+            line-height: 1.1;
+        }
+
+        /* 1. Photo Container */
+        .photo-container {
+            position: absolute;
+            top: 226px;
+            left: 235px;
+            width: 93px;
+            height: 124px;
+            z-index: 2;
+            overflow: hidden;
+            background: #cbd5e1;
+            border: 1px solid #94a3b8;
+        }
+
+        .photo-container img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+
+        /* 2. QR Code Container */
+        .barcode-container {
+            position: absolute;
+            top: 206px;
+            left: 518px;
+            width: 110px;
+            height: 110px;
+            z-index: 2;
+        }
+
+        .barcode-container img {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        /* 3. Surname (NOM) - Shifted 3 taps up */
+        .lastname {
+            top: 260px;
+            left: 335px;
+            font-size: 13px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        /* 4. Given Names (PRENOMS) - Shifted 3 taps up */
+        .firstname {
+            top: 298px;
+            left: 335px;
+            font-size: 13px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        /* 5. Date of Birth - Shifted 3 taps up */
+        .dob {
+            top: 337px;
+            left: 335px;
+            font-size: 13px;
+            letter-spacing: 0.5px;
+        }
+
+        /* 6. Sex / Sexe - Shifted 3 taps up, mapped to M / F */
+        .gender {
+            top: 337px;
+            left: 452px;
+            font-size: 13px;
+            letter-spacing: 0.5px;
+        }
+
+        /* 7. Issue Date - Shifted 3 taps up */
+        .issue-date {
+            top: 367px;
+            left: 532px;
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+        }
+
+        /* 8. Spaced NIN - Shifted 3 taps up into white slot */
+        .nin {
+            position: absolute;
+            top: 402px;
+            left: 215px;
+            width: 426px;
+            text-align: center;
+            z-index: 2;
+        }
+
+        .nin p {
+            margin: 0;
+            font-family: "OCR-B 10 BT", monospace, sans-serif;
+            font-size: 38px;
+            font-weight: 400;
+            color: #000;
+            letter-spacing: 3.5px;
+        }
+
+        /* Diagonal Security Watermark NIN Repetitions */
+        .r1 {
+            position: absolute;
+            font-family: "OCR-B 10 BT", monospace;
+            font-weight: 500;
+            font-size: 12px;
+            top: 335px;
+            left: 242px;
+            padding: 10px;
+            border-radius: 5px;
+            transform: rotate(-32deg);
+            color: #78716c;
+            z-index: 2;
+        }
+
+        .r2 {
+            position: absolute;
+            font-family: "OCR-B 10 BT", monospace;
+            font-weight: 500;
+            font-size: 12px;
+            top: 365px;
+            left: 225px;
+            padding: 10px;
+            border-radius: 5px;
+            transform: rotate(-34deg);
+            color: #78716c;
+            z-index: 2;
+        }
+
+        .r3 {
+            position: absolute;
+            font-family: "OCR-B 10 BT", monospace;
+            font-weight: 500;
+            font-size: 12px;
+            top: 365px;
+            right: 215px;
+            padding: 10px;
+            border-radius: 5px;
+            transform: rotate(39deg);
+            color: #cbd5e1;
+            z-index: 2;
+        }
+
+        .r4 {
+            position: absolute;
+            font-family: "OCR-B 10 BT", monospace;
+            font-weight: 500;
+            font-size: 12px;
+            top: 210px;
+            right: 235px;
+            padding: 10px;
+            border-radius: 5px;
+            color: #cbd5e1;
+            transform: scale(-1, 1);
+            z-index: 2;
+        }
+    </style>
+</head>
+<body>
+<div id="pdf-wrapper">
+    <div class="slip-container">
+        <!-- Exact Authentic Background Template p111.png -->
+        <img src="file:///C:/Users/REG/Downloads/nimc_project (2)/nimc_project_next/public/slip/p111.png" alt="Premium Slip" class="background-image" />
+
+        <!-- Photo -->
+        <div class="photo-container">
+            <img id="citizen-photo" src="" alt="Citizen Photo" />
+        </div>
+
+        <!-- QR Code -->
+        <div class="barcode-container">
+            <img id="qr-code" src="" alt="QR" />
+        </div>
+
+        <!-- Surname / Nom -->
+        <div class="lastname text-field">
+            <p style="margin: 0;">SAM</p>
+        </div>
+
+        <!-- Given Names / Prénoms -->
+        <div class="firstname text-field">
+            <p style="margin: 0;">EKAETTE, ALEX</p>
+        </div>
+
+        <!-- Date of Birth -->
+        <div class="dob text-field">
+            <p style="margin: 0;">28-07-1975</p>
+        </div>
+
+        <!-- Sex / Sexe -->
+        <div class="gender text-field">
+            <p style="margin: 0;">F</p>
+        </div>
+
+        <!-- Issue Date -->
+        <div class="issue-date text-field">
+            <p style="margin: 0;">16 NOV 2026</p>
+        </div>
+
+        <!-- Spaced NIN -->
+        <div class="nin">
+            <p id="formatted-text">7694 729 2973</p>
+        </div>
+
+        <!-- Diagonal Security Watermarks -->
+        <div class="r1"><p style="margin: 0;">76947292973</p></div>
+        <div class="r2"><p style="margin: 0;">76947292973</p></div>
+        <div class="r3"><p style="margin: 0;">76947292973</p></div>
+        <div class="r4"><p style="margin: 0;">76947292973</p></div>
+    </div>
+</div>
+</body>
+</html>

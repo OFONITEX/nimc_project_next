@@ -1,0 +1,96 @@
+Created At: 2026-11-13T22:15:04+01:00
+Completed At: 2026-11-13T22:15:04+01:00
+Showing lines 1-93 of 93
+1: Created At: 2026-11-05T06:49:04+01:00
+2: Completed At: 2026-11-05T06:49:13+01:00
+3: Command exited with code 0.
+4: 
+5: Command output:
+6: <!DOCTYPE html>
+7: <html>
+8: <head>
+9:     <meta charset="UTF-8">
+10: 
+11:     <meta
+12:         name="viewport"
+13:         content="width=device-width, initial-scale=1.0"
+14:     >
+15: 
+16:     <title>Premium Slip</title>
+17: 
+18:     <style>
+19: 
+20:         body,
+21:         html {
+22:             margin: 0;
+23:             padding: 0;
+24:             background-color: #fff;
+25:             font-family: 'Helvetica', sans-serif;
+26:         }
+27: 
+28:         #pdf-wrapper {
+29:             width: 210mm;
+30:             margin: 0 auto;
+31:             background: #fff;
+32:         }
+33: 
+34:         .html2pdf__page-break {
+35:             page-break-after: always;
+36:             height: 0;
+37:             clear: both;
+38:             border: none;
+39:             margin: 0;
+40:             padding: 0;
+41:         }
+42: 
+43:         @font-face {
+44:             font-family: "OCR-B 10 BT";
+45:             src: url("https://fonts.cdnfonts.com/s/14160/OCR-b___.woff") format("woff");
+46:         }
+47: 
+48: 
+49:         
+50:             .slip-container {
+51:                 width: 210mm;
+52:                 height: 297mm;
+53:                 margin: 0 auto;
+54:                 position: relative;
+55:                 overflow: hidden;
+56:             }
+57: 
+58:             .background-image {
+59:                 width: 100%;
+60:                 top: 0;
+61:                 left: 0;
+62:                 z-index: 1;
+63:             }
+64: 
+65:             .photo-container {
+66:                 position: absolute;
+67:                 top: 252px;
+68:                 left: 477px;
+69:                 transform: translateX(-240px);
+70:                 width: 85px;
+71:                 height: 100px;
+72:             }
+73: 
+74:             .barcode-container {
+75:                 position: absolute;
+76:                 top: 205px;
+77:                 left: 53%;
+78:                 transform: translateX(100px);
+79:                 width: 110px;
+80:                 height: 110px;
+81:                 z-index: 2;
+82:             }
+83: 
+84:             .text-field {
+85:                 position: absolute;
+86:                 font-weight: bold;
+87:                 z-index: 2;
+88:             }
+89: 
+90:             .lastname {
+91:                 font-family: "OCR-B 10 BT";
+92:                 font-weight: 550;
+93:             

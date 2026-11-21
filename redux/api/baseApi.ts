@@ -7,14 +7,12 @@ export const baseApi = createApi({
     baseUrl: '/',
     prepareHeaders: async (headers) => {
       try {
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
+        const { data: { session } } = await supabase.auth.getSession();
         if (session?.access_token) {
-          headers.set('authorization', `Bearer ${session.access_token}`);
+          headers.set('Authorization', `Bearer ${session.access_token}`);
         }
-      } catch (e) {
-        // Ignore header preparation error in client
+      } catch (err) {
+        console.warn('Could not attach session auth token to request:', err);
       }
       return headers;
     },

@@ -6,12 +6,12 @@ import { store } from '@/redux/store';
 import { setAuthUser, setAuthLoading, clearAuth } from '@/redux/slices/authSlice';
 import { supabase } from '@/lib/supabase/client';
 import { UserProfile, UserRole } from '@/models/user/User';
-import {
-  InactivityTracker,
-  INACTIVITY_TIMEOUT_MS,
-  LAST_ACTIVITY_KEY,
-  INACTIVITY_FLAG_KEY,
-} from '@/components/layout/InactivityTracker';
+
+import { InactivityTracker, INACTIVITY_TIMEOUT_MS, LAST_ACTIVITY_KEY, INACTIVITY_FLAG_KEY } from '@/components/layout/InactivityTracker';
+
+if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
+  (window as any).__store = store;
+}
 
 function AuthStateSync({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
@@ -31,7 +31,7 @@ function AuthStateSync({ children }: { children: React.ReactNode }) {
           full_name: fullName,
           firstname: nameParts[0] || email.split('@')[0],
           lastname: nameParts.slice(1).join(' ') || '',
-          role: (profile?.role as UserRole) || 'operator',
+          role: (profile?.role as UserRole) || 'agent',
           wallet_balance: profile?.wallet_balance || 0,
           agent_nin_price: profile?.agent_nin_price,
           agent_bvn_price: profile?.agent_bvn_price,
@@ -46,12 +46,26 @@ function AuthStateSync({ children }: { children: React.ReactNode }) {
           full_name: email,
           firstname: email.split('@')[0],
           lastname: '',
-          role: 'operator',
+          role: 'agent',
           wallet_balance: 0,
         };
         store.dispatch(setAuthUser(fallbackObj));
       }
     }
+
+    const isLocalhost =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+    const localDevUser: UserProfile = {
+      id: 'dev-local-user-id',
+      email: 'brinoekanem@gmail.com',
+      full_name: 'Developer Admin',
+      firstname: 'Developer',
+      lastname: 'Admin',
+      role: 'admin',
+      wallet_balance: 50000,
+    };
 
     async function initSession() {
       try {
@@ -80,12 +94,18 @@ function AuthStateSync({ children }: { children: React.ReactNode }) {
             localStorage.setItem(LAST_ACTIVITY_KEY, Date.now().toString());
           }
           await fetchAndSetUser(session.user.id, session.user.email);
+        } else if (isLocalhost) {
+          store.dispatch(setAuthUser(localDevUser));
         } else {
           store.dispatch(clearAuth());
         }
       } catch (err) {
         console.warn('Session restore error:', err);
-        store.dispatch(clearAuth());
+        if (isLocalhost) {
+          store.dispatch(setAuthUser(localDevUser));
+        } else {
+          store.dispatch(clearAuth());
+        }
       } finally {
         store.dispatch(setAuthLoading(false));
       }
@@ -100,6 +120,8 @@ function AuthStateSync({ children }: { children: React.ReactNode }) {
       }
       if (session && session.user && session.user.email) {
         await fetchAndSetUser(session.user.id, session.user.email);
+      } else if (isLocalhost) {
+        store.dispatch(setAuthUser(localDevUser));
       } else {
         store.dispatch(clearAuth());
       }

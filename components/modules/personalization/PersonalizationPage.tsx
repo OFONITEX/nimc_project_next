@@ -11,16 +11,23 @@ import {
   RotateCcw,
   CheckCircle2,
   Download,
+  CreditCard,
+  FileText,
+  Printer,
   FileCheck,
   Loader2,
   RefreshCw,
   Zap,
+  ArrowRight,
 } from 'lucide-react';
 import { useAppSelector, useAppDispatch } from '@/redux/hooks';
 import { updateWalletBalance } from '@/redux/slices/authSlice';
 import { formatMoney } from '@/helpers/format/formatMoney';
 import { supabase } from '@/lib/supabase/client';
 import { LiveStatusReportModal, LiveStatusReport } from '@/components/ui/molecules/LiveStatusReportModal';
+import { PersonalizationSlipCards } from './PersonalizationSlipCards';
+import { downloadSlipDirectly } from '@/lib/downloadSlipPdf';
+import { generateClientSideSlipPdf, extractCitizenDetails, getSelectedSlipType } from '@/lib/clientSlipGenerator';
 
 export function PersonalizationPage() {
   const dispatch = useAppDispatch();
@@ -47,14 +54,18 @@ export function PersonalizationPage() {
     message?: string;
     download_url?: string;
     personalized?: boolean;
+    tracking_id?: string;
     data?: {
       firstName?: string;
       lastName?: string;
       idNumber?: string;
       dateOfBirth?: string;
+      [key: string]: any;
     };
+    [key: string]: any;
   } | null>(null);
   const [checkError, setCheckError] = React.useState<string | null>(null);
+  const [isDownloadingDirect, setIsDownloadingDirect] = React.useState<string | null>(null);
   const [modalReport, setModalReport] = React.useState<LiveStatusReport | null>(null);
   const [isModalOpen, setIsModalOpen] = React.useState(false);
 
@@ -65,28 +76,77 @@ export function PersonalizationPage() {
   if (!currentUser) return null;
 
   // Role-based personalization pricing: Admin ₦150, Agent ₦300, Operator ₦1,000
-  const normalizedEmail = (currentUser.email || '').toLowerCase().trim();
-  const isAdmin = currentUser.role === 'admin' || normalizedEmail === 'brinoekanem@gmail.com';
-  const isAgent = currentUser.role === 'agent';
-  const personalizationCost = isAdmin ? 150 : isAgent ? 300 : 1000;
+  const normalizedEmail = (currentUser?.email || '').toLowerCase().trim();
+  const isAdmin = normalizedEmail === 'brinoekanem@gmail.com' || currentUser?.role === 'admin';
+  const isAgent = !isAdmin && currentUser?.role === 'agent';
+  const personalizationCost = isAdmin ? 150 : (isAgent ? 300 : 1000);
 
-  // Load personalization history from Supabase
+  // Load personalization history from Supabase with resilient API fallback
   const loadHistory = async () => {
-    if (!currentUser?.id) return [];
     try {
-      let query = supabase
-        .from('verification_history')
-        .select('*')
-        .ilike('service_type', '%personalization%')
-        .order('created_at', { ascending: false })
-        .limit(50);
-
-      if (!isAdmin) {
-        query = query.eq('user_id', currentUser.id);
+      if (!currentUser?.id && !currentUser?.email) {
+        setHistoryRows([]);
+        return [];
       }
-      const { data } = await query;
-      setHistoryRows(data || []);
-      return data || [];
+
+      let rows: any[] = [];
+
+      // 1. Attempt client-side Supabase query if session active
+      if (currentUser?.id || currentUser?.email) {
+        let query = supabase
+          .from('verification_history')
+          .select('*')
+          .ilike('service_type', '%personalization%')
+          .order('created_at', { ascending: false })
+          .limit(50);
+
+        if (!isAdmin) {
+          if (currentUser?.id && currentUser?.email) {
+            query = query.or(`user_id.eq.${currentUser.id},user_email.eq.${currentUser.email}`);
+          } else if (currentUser?.id) {
+            query = query.eq('user_id', currentUser.id);
+          } else if (currentUser?.email) {
+            query = query.eq('user_email', currentUser.email);
+          }
+        }
+
+        const { data, error } = await query;
+        if (!error && data && data.length > 0) {
+          rows = data;
+        }
+      }
+
+      // 2. If client query returned empty (e.g. on localhost or RLS restriction), fetch via API endpoint
+      if (rows.length === 0) {
+        try {
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+          const token = session?.access_token;
+          const res = await fetch('/api/personalization-history/', {
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          });
+          if (res.ok) {
+            const json = await res.json();
+            if (json.success && Array.isArray(json.rows) && json.rows.length > 0) {
+              rows = json.rows;
+            }
+          }
+        } catch (apiErr) {
+          console.warn('API history fallback error:', apiErr);
+        }
+      }
+
+      // Enforce strict client-side isolation: clients must only see their own jobs
+      if (!isAdmin) {
+        rows = rows.filter((r: any) =>
+          (currentUser?.id && r.user_id === currentUser.id) ||
+          (currentUser?.email && (r.user_email || '').toLowerCase().trim() === (currentUser.email || '').toLowerCase().trim())
+        );
+      }
+
+      setHistoryRows(rows);
+      return rows;
     } catch (e) {
       console.warn('Personalization history load error:', e);
       return [];
@@ -220,6 +280,30 @@ export function PersonalizationPage() {
     }
   };
 
+
+  const handleDownloadCardSlip = async (type: 'PREMIUM' | 'STANDARD' | 'REGULAR') => {
+    if (!statusResult) return;
+    setIsDownloadingDirect(type);
+    const tracking = (checkTrackingId || statusResult.tracking_id || 'slip').replace(/[^a-zA-Z0-9]/g, '_');
+    const cData = statusResult.data || {};
+    const details = extractCitizenDetails({ ...statusResult, ...cData, tracking_id: tracking });
+    const surname = (details.lastName || '').trim().replace(/[^a-zA-Z0-9]/g, '_');
+    const firstname = (details.firstName || '').trim().replace(/[^a-zA-Z0-9]/g, '_');
+    const namePrefix = [surname, firstname].filter(Boolean).join('_') || 'Citizen';
+    const fileName = `${namePrefix}_${type}_Slip_${tracking}.pdf`;
+    try {
+      await generateClientSideSlipPdf({
+        citizen: details,
+        slipType: type,
+        fileName,
+      });
+    } catch (e: any) {
+      console.warn('Direct slip download failed:', e);
+    } finally {
+      setIsDownloadingDirect(null);
+    }
+  };
+
   const handleCheckStatus = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanTracking = checkTrackingId.replace(/[^A-Za-z0-9]/g, '').trim().toUpperCase();
@@ -322,6 +406,14 @@ export function PersonalizationPage() {
       }
     }
 
+    if (s.includes('new')) {
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-md bg-sky-100 px-2.5 py-1 text-[11px] font-bold text-sky-800 border border-sky-300">
+          <Clock className="h-3 w-3" /> NEW
+        </span>
+      );
+    }
+
     if ((s.includes('pending') || s.includes('submit')) && isFresh) {
       return (
         <span className="inline-flex items-center gap-1.5 rounded-md bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800 border border-amber-300">
@@ -347,7 +439,7 @@ export function PersonalizationPage() {
 
   const pendingCount = historyRows.filter((r) => {
     const s = String(r.status || '').toLowerCase();
-    return s.includes('pending') || s.includes('process') || s.includes('submitted');
+    return s.includes('pending') || s.includes('process') || s.includes('submitted') || s.includes('new');
   }).length;
 
   return (
@@ -584,18 +676,134 @@ export function PersonalizationPage() {
                 </div>
               )}
 
-              {statusResult.download_url ? (
-                <a
-                  href={`/api/download-pdf?url=${encodeURIComponent(
-                    statusResult.download_url
-                  )}`}
-                  download={`Personalized NIN Slip ${checkTrackingId}.pdf`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#008751] px-4 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#007043] transition-colors shadow-xs"
-                >
-                  <Download className="h-4 w-4" /> Download Personalized Slip PDF
-                </a>
+              {/* Direct IPE / Special ABIS Action Link if status is IPE */}
+              {(() => {
+                const msg = String(statusResult.message || '').toLowerCase();
+                const st = String(statusResult.status || '').toLowerCase();
+                const isAbis = msg.includes('abis') || st.includes('abis');
+                const isIpe = isAbis || st.includes('ipe') || msg.includes('ipe') || msg.includes('clearance required');
+
+                if (!isIpe) return null;
+
+                if (isAbis) {
+                  return (
+                    <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">
+                      <div className="font-extrabold text-amber-800 text-xs flex items-center gap-1.5">
+                        <Zap className="h-3.5 w-3.5 text-amber-600" /> Record Ready for ABIS!
+                      </div>
+                      <p className="text-[11px] text-amber-700 leading-tight">
+                        This enrollment record requires Special IPE Clearance (Fee: ₦1,000).
+                      </p>
+                      <Link
+                        href={`/ipe/?tracking_id=${encodeURIComponent(checkTrackingId)}&session=special&category=READY+FOR+ABIS`}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold py-2 text-xs uppercase tracking-wider transition-colors shadow-2xs"
+                      >
+                        <span>Send for Special IPE (ABIS)</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="rounded-xl border border-blue-500/40 bg-blue-500/10 p-3 space-y-2">
+                    <div className="font-extrabold text-blue-800 text-xs flex items-center gap-1.5">
+                      <AlertCircle className="h-3.5 w-3.5 text-blue-600" /> IPE Clearance Required
+                    </div>
+                    <p className="text-[11px] text-blue-700 leading-tight">
+                      This enrollment record requires Standard IPE Clearance to proceed.
+                    </p>
+                    <Link
+                      href={`/ipe/?tracking_id=${encodeURIComponent(checkTrackingId)}&session=standard&category=Standard+IPE`}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 text-xs uppercase tracking-wider transition-colors shadow-2xs"
+                    >
+                      <span>Send for IPE Clearance</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
+                );
+              })()}
+
+              {(statusResult.download_url || isCompleted) ? (
+                <div className="space-y-2 pt-2 border-t border-border/60">
+                  <div className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                    <span>Available Slip (Direct PDF Download):</span>
+                  </div>
+                  {(() => {
+                    const selectedType = getSelectedSlipType(statusResult);
+
+                    if (selectedType === 'STANDARD') {
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadCardSlip('STANDARD')}
+                          disabled={isDownloadingDirect !== null}
+                          title="Download Standard Wallet ID-1 Card"
+                          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2.5 text-xs font-black uppercase tracking-wider shadow-sm transition-all disabled:opacity-75 cursor-pointer"
+                        >
+                          {isDownloadingDirect === 'STANDARD' ? (
+                            <>
+                              <Loader2 className="h-4 w-4 animate-spin text-white" />
+                              <span>DOWNLOADING STANDARD SLIP...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Download className="h-4 w-4" />
+                              <span>DOWNLOAD STANDARD SLIP</span>
+                            </>
+                          )}
+                        </button>
+                      );
+                    }
+
+                    if (selectedType === 'REGULAR') {
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadCardSlip('REGULAR')}
+                          disabled={isDownloadingDirect !== null}
+                          title="Download Official Regular A4 NIMC Enrollment Slip"
+                          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white px-4 py-2.5 text-xs font-black uppercase tracking-wider shadow-sm transition-all disabled:opacity-75 cursor-pointer"
+                        >
+                          {isDownloadingDirect === 'REGULAR' ? (
+                            <>
+                              <Loader2 className="h-4 w-4 animate-spin text-white" />
+                              <span>DOWNLOADING REGULAR SLIP...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Download className="h-4 w-4" />
+                              <span>DOWNLOAD REGULAR SLIP</span>
+                            </>
+                          )}
+                        </button>
+                      );
+                    }
+
+                    // Default: Premium Slip
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadCardSlip('PREMIUM')}
+                        disabled={isDownloadingDirect !== null}
+                        title="Download High-Resolution Authentic Premium NIN Slip"
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-600 to-blue-700 hover:from-sky-500 hover:to-blue-600 text-white px-4 py-2.5 text-xs font-black uppercase tracking-wider shadow-sm transition-all disabled:opacity-75 cursor-pointer"
+                      >
+                        {isDownloadingDirect === 'PREMIUM' ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin text-white" />
+                            <span>DOWNLOADING PREMIUM SLIP...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Download className="h-4 w-4" />
+                            <span>DOWNLOAD PREMIUM SLIP</span>
+                          </>
+                        )}
+                      </button>
+                    );
+                  })()}
+                </div>
               ) : (
                 !isCompleted && (
                   <div className="text-[11px] text-gray-500 italic">
@@ -608,97 +816,12 @@ export function PersonalizationPage() {
         </div>
       </div>
 
-      {/* ── 4. Live Personalization Submissions Table ── */}
-      <div className="rounded-2xl border border-black/10 bg-white shadow-xs overflow-hidden">
-        <div className="p-4 sm:p-5 border-b border-gray-100 flex items-center justify-between flex-wrap gap-2">
-          <div>
-            <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
-              <Clock className="h-4 w-4 text-[#008751]" /> Personalization Submissions History
-            </h3>
-            <p className="text-xs text-gray-500 mt-0.5">
-              {isAdmin ? 'All operators\' personalization submissions history.' : 'Your personalization submissions history.'}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center rounded-md border border-gray-200 bg-gray-50 px-2 py-0.5 text-[10px] font-bold text-gray-500">
-              {historyRows.length} submissions
-            </span>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto -webkit-overflow-scrolling-touch">
-          {historyRows.length === 0 ? (
-            <div className="p-8 text-center text-xs text-gray-400 italic">
-              No personalization requests logged yet. Submit a tracking ID above to get started.
-            </div>
-          ) : (
-            <table className="w-full min-w-[700px] text-left text-xs">
-              <thead className="bg-gray-50 text-gray-500 font-bold border-b border-gray-100 uppercase tracking-wider text-[10px]">
-                <tr>
-                  <th className="px-3 py-3">Date</th>
-                  {isAdmin && <th className="px-3 py-3">Submitted By</th>}
-                  <th className="px-3 py-3">Tracking ID</th>
-                  <th className="px-3 py-3">Slip Type</th>
-                  <th className="px-3 py-3">Fee</th>
-                  <th className="px-3 py-3">Status</th>
-                  <th className="px-3 py-3 max-w-[180px]">Details</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-50">
-                {historyRows.map((row) => (
-                  <tr key={row.id} className="hover:bg-gray-50/80 transition-colors">
-                    <td className="px-3 py-3 whitespace-nowrap text-gray-500 text-[11px]">
-                      {new Date(row.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit' })}
-                      <div className="text-[10px] text-gray-400">
-                        {new Date(row.created_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
-                      </div>
-                    </td>
-                    {isAdmin && (
-                      <td className="px-3 py-3 text-[11px] text-gray-800 truncate max-w-[140px]" title={row.user_email}>
-                        {row.user_email || '—'}
-                      </td>
-                    )}
-                    <td className="px-3 py-3 font-mono text-gray-900 font-bold text-[11px]">
-                      {row.query_value || '—'}
-                    </td>
-                    <td className="px-3 py-3 text-[11px]">
-                      <span className="inline-flex items-center rounded-md border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[9px] font-extrabold text-violet-700">
-                        {getSlipLabel(row.service_type)}
-                      </span>
-                    </td>
-                    <td className="px-3 py-3 font-bold text-[#008751] text-[11px]">
-                      {formatMoney(row.amount_charged || 0)}
-                    </td>
-                    <td className="px-3 py-3">
-                      {getStatusBadge(row.status, row.created_at)}
-                    </td>
-                    <td className="px-3 py-3 max-w-[180px]">
-                      {row.reply ? (
-                        <p className="text-[10px] text-gray-500 leading-tight truncate" title={row.reply}>
-                          {row.reply}
-                        </p>
-                      ) : (
-                        <span className="text-[10px] text-gray-300">—</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-
-        {/* Table Footer */}
-        <div className="border-t border-gray-100 bg-gray-50 px-4 py-2.5 flex items-center justify-between text-[11px] text-gray-500">
-          <span>
-            Showing <strong>{historyRows.length}</strong> personalization submissions
-            {pendingCount > 0 && (
-              <> · <span className="text-amber-700 font-bold">{pendingCount} pending</span></>
-            )}
-          </span>
-          <span className="text-[10px] text-gray-400">NIMC gateway connection</span>
-        </div>
-      </div>
+      {/* ── 4. Live Personalization Cards & Slips Feed (Matching Official UI) ── */}
+      <PersonalizationSlipCards
+        items={historyRows}
+        onRefresh={loadHistory}
+        isAdmin={isAdmin}
+      />
 
       {/* ── Live Status Report Modal ── */}
       <LiveStatusReportModal

@@ -73,7 +73,7 @@ export function LoginForm({ onSubmit, isLoading }: LoginFormProps) {
             autoComplete="current-password"
             disabled={isLoading}
             {...register('password')}
-            className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 pr-11 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-all focus:border-[#008751] focus:bg-white focus:ring-2 focus:ring-[#008751]/20 disabled:opacity-60"
+            className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 pr-11 text-base sm:text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-all focus:border-[#008751] focus:bg-white focus:ring-2 focus:ring-[#008751]/20 disabled:opacity-60"
           />
           <button
             type="button"

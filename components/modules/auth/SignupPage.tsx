@@ -12,7 +12,26 @@ export function SignupPage() {
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
   const [successMessage, setSuccessMessage] = React.useState<string | null>(null);
   const [isLoading, setIsLoading] = React.useState(false);
+  const [referralCode, setReferralCode] = React.useState<string>('');
   const router = useRouter();
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const ref = params.get('ref') || params.get('referral') || params.get('code');
+    if (ref) {
+      const cleanRef = ref.trim().toUpperCase();
+      setReferralCode(cleanRef);
+      try {
+        localStorage.setItem('myninverify_ref_code', cleanRef);
+      } catch (e) {}
+    } else {
+      try {
+        const saved = localStorage.getItem('myninverify_ref_code');
+        if (saved) setReferralCode(saved.trim().toUpperCase());
+      } catch (e) {}
+    }
+  }, []);
 
   const handleSignupSubmit = async (values: FullSignupValues) => {
     setIsLoading(true);
@@ -30,6 +49,8 @@ export function SignupPage() {
             full_name: fullName,
             firstname: values.firstname.trim(),
             surname: values.surname.trim(),
+            role: 'agent',
+            referral_code: referralCode || undefined,
           },
         },
       });
@@ -37,14 +58,49 @@ export function SignupPage() {
       if (error) {
         setErrorMessage(error.message || 'Failed to create account');
       } else if (data.user) {
+        // If not automatically signed in by signUp, sign in to establish authenticated session
+        if (!data.session) {
+          try {
+            await supabase.auth.signInWithPassword({
+              email: values.email.trim(),
+              password: values.password,
+            });
+          } catch (signInErr) {
+            console.warn('Auto sign-in notice:', signInErr);
+          }
+        }
+
         // Upsert user profile record in users table
-        await supabase.from('users').upsert({
-          id: data.user.id,
-          email: values.email.trim(),
-          full_name: fullName,
-          role: 'operator',
-          wallet_balance: 0.0,
-        });
+        try {
+          await supabase.from('users').upsert({
+            id: data.user.id,
+            email: values.email.trim(),
+            full_name: fullName,
+            role: 'agent',
+            wallet_balance: 0.0,
+            password_hash: 'supabase_auth',
+            is_active: true,
+          });
+        } catch (upsertErr) {
+          console.warn('Profile upsert notice:', upsertErr);
+        }
+
+        // Authoritative server-side profile sync with referral attribution
+        try {
+          await fetch('/api/auth/register-profile', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id: data.user.id,
+              email: values.email.trim(),
+              full_name: fullName,
+              role: 'agent',
+              referral_code: referralCode || undefined,
+            }),
+          });
+        } catch (apiErr) {
+          console.warn('Server profile registration notice:', apiErr);
+        }
 
         setSuccessMessage('Account created successfully! Redirecting...');
         setTimeout(() => {
@@ -59,7 +115,7 @@ export function SignupPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-[#004d2e] via-[#007a47] to-[#00a85a] p-4 font-sans">
+    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-[#004d2e] via-[#007a47] to-[#00a85a] px-4 py-8 sm:py-12 font-sans">
       <div className="w-full max-w-[480px] rounded-2xl bg-white p-6 sm:p-7 shadow-xl border border-white/20">
         {/* Brand Header */}
         <div className="flex flex-col items-center gap-1.5 mb-4">
@@ -101,7 +157,7 @@ export function SignupPage() {
           </div>
         )}
 
-        <SignupForm onSubmit={handleSignupSubmit} isLoading={isLoading} />
+        <SignupForm onSubmit={handleSignupSubmit} isLoading={isLoading} referralCode={referralCode} />
 
         <div className="mt-4 border-t border-gray-100 pt-3 text-center text-xs text-gray-500">
           Already have an account?{' '}

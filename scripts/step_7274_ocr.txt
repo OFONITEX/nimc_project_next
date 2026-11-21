@@ -1,0 +1,99 @@
+Created At: 2026-11-13T22:17:14+01:00
+Completed At: 2026-11-13T22:18:10+01:00
+Command exited with code 0.
+
+Command output:
+Created At: 2026-11-05T06:49:04+01:00
+Completed At: 2026-11-05T06:49:13+01:00
+Command exited with code 0.
+
+Command output:
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0"
+    >
+
+    <title>Premium Slip</title>
+
+    <style>
+
+        body,
+        html {
+            margin: 0;
+            padding: 0;
+            background-color: #fff;
+            font-family: 'Helvetica', sans-serif;
+        }
+
+        #pdf-wrapper {
+            width: 210mm;
+            margin: 0 auto;
+            background: #fff;
+        }
+
+        .html2pdf__page-break {
+            page-break-after: always;
+            height: 0;
+            clear: both;
+            border: none;
+            margin: 0;
+            padding: 0;
+        }
+
+        @font-face {
+            font-family: "OCR-B 10 BT";
+            src: url("https://fonts.cdnfonts.com/s/14160/OCR-b___.woff") format("woff");
+        }
+
+
+        
+            .slip-container {
+                width: 210mm;
+                height: 297mm;
+                margin: 0 auto;
+                position: relative;
+                overflow: hidden;
+            }
+
+            .background-image {
+                width: 100%;
+                top: 0;
+                left: 0;
+                z-index: 1;
+            }
+
+            .photo-container {
+                position: absolute;
+                top: 252px;
+                left: 477px;
+                transform: translateX(-240px);
+                width: 85px;
+                height: 100px;
+            }
+
+            .barcode-container {
+                position: absolute;
+                top: 205px;
+                left: 53%;
+                transform: translateX(100px);
+                width: 110px;
+                height: 110px;
+                z-index: 2;
+            }
+
+            .text-field {
+                position: absolute;
+                font-weight: bold;
+                z-index: 2;
+            }
+
+            .lastname {
+                font-family: "OCR-B 10 BT";
+                font-weight: 550;
+            
+

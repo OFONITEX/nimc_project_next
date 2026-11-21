@@ -13,7 +13,7 @@ export function ContentWidthContainer({
   ...props
 }: ContentWidthContainerProps) {
   return (
-    <div className={cn(getContentWidthClass(variant), 'px-4 sm:px-6 lg:px-8', className)} {...props}>
+    <div className={cn(getContentWidthClass(variant), className)} {...props}>
       {children}
     </div>
   );

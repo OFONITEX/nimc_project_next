@@ -39,10 +39,26 @@ export function ContactSection() {
                   <MessageCircle className="h-5 w-5" />
                 </div>
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">WhatsApp &amp; Phone Desk</div>
-                  <span className="text-xs sm:text-sm font-bold text-foreground font-mono">
-                    +234 813 000 0000
-                  </span>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">WhatsApp Group &amp; Desk</div>
+                  <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                    <a
+                      href="https://chat.whatsapp.com/DP21bGx0B263loVon1FBBT?s=cl&p=a&ilr=4"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs font-bold text-[#008751] hover:underline inline-flex items-center gap-1"
+                    >
+                      Join Community Group &rarr;
+                    </a>
+                    <span className="text-gray-300">|</span>
+                    <a
+                      href="https://wa.me/2348167112462"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs font-bold text-foreground font-mono hover:text-[#008751]"
+                    >
+                      +234 816 711 2462
+                    </a>
+                  </div>
                 </div>
               </div>
 

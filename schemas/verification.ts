@@ -29,22 +29,13 @@ export const demoVerifySchema = z.object({
 
 export type DemoVerifyFormValues = z.infer<typeof demoVerifySchema>;
 
-export const bvnVerifySchema = z.object({
-  mode: z.enum(['phone', 'bvn']).default('phone'),
-  phoneNumber: z.string().optional(),
-  bvn: z.string().optional(),
-  slipType: z.enum(['basic', 'plastic', 'regular_pro']).optional(),
-});
-
-export type BvnVerifyFormValues = z.infer<typeof bvnVerifySchema>;
-
 export const ninValidationSchema = z.object({
   nin: z
     .string()
     .min(11, { message: 'NIN must be exactly 11 digits' })
     .max(11, { message: 'NIN must be exactly 11 digits' })
     .regex(/^\d+$/, { message: 'NIN must contain only numbers' }),
-  validationType: z.enum(['sim', 'no_record', 'photo', 'modification']),
+  validationType: z.enum(['no_record', 'bank', 'sim', 'photo', 'modification']),
   trackingId: z.string().optional(),
 });
 

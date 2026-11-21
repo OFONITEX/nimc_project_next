@@ -61,8 +61,8 @@ export function UsersTable({ users, isLoading }: UsersTableProps) {
           No users found in database.
         </div>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+        <div className="overflow-x-auto -webkit-overflow-scrolling-touch">
+          <table className="w-full min-w-[640px] text-left text-xs">
             <thead>
               <tr className="border-b border-border bg-muted/50 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                 <th className="px-4 py-3">User / Email</th>
@@ -99,7 +99,16 @@ export function UsersTable({ users, isLoading }: UsersTableProps) {
                     </td>
 
                     <td className="px-4 py-3 font-bold text-emerald-600 dark:text-emerald-400">
-                      {formatMoney(user.wallet_balance)}
+                      {Number(user.wallet_balance || 0) < 0 ? (
+                        <div className="flex flex-col">
+                          <span className="text-gray-900 font-bold">₦0.00</span>
+                          <span className="text-[10px] text-rose-600 font-bold">
+                            Debt: -₦{Math.abs(Number(user.wallet_balance)).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                      ) : (
+                        formatMoney(user.wallet_balance)
+                      )}
                     </td>
 
                     <td className="px-4 py-3">

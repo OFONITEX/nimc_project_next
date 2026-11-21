@@ -10,7 +10,14 @@ export interface UserProfile {
   wallet_balance: number;
   agent_nin_price?: number;
   agent_bvn_price?: number;
+  referral_code?: string;
+  referred_by?: string;
   created_at?: string;
+  monnify_account_number?: string;
+  monnify_bank_name?: string;
+  monnify_account_reference?: string;
+  kyc_status?: 'none' | 'verified' | 'failed' | string;
+  user_metadata?: Record<string, any>;
 }
 
 export interface AuthSession {

@@ -43,8 +43,9 @@ export function ValidationForm({ onSubmit, isLoading }: ValidationFormProps) {
           disabled={isLoading}
           className="flex h-10 w-full rounded-xl border border-border bg-card px-3.5 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <option value="sim">SIM Card / Telco Validation</option>
           <option value="no_record">No-Record NIN Clearing</option>
+          <option value="bank">Bank / BVN Validation</option>
+          <option value="sim">SIM Card / Telco Validation</option>
           <option value="photo">Photograph Error / Missing Photo</option>
           <option value="modification">Modification &amp; Data Update Synchronization</option>
         </select>

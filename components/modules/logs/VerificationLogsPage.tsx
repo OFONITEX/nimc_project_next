@@ -107,8 +107,8 @@ export function VerificationLogsPage() {
             No verification audit logs match your search criteria.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+          <div className="overflow-x-auto -webkit-overflow-scrolling-touch">
+            <table className="w-full min-w-[580px] text-left text-xs">
               <thead>
                 <tr className="border-b border-border bg-muted/50 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                   <th className="px-3.5 py-2.5">Service Type</th>

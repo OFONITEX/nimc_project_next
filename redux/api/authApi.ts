@@ -18,7 +18,32 @@ export const authApi = baseApi.injectEndpoints({
             console.warn('Error fetching profile from Supabase:', error.message);
           }
 
-          const fullName = profile?.full_name || email;
+          let activeProfile = profile;
+          if (!activeProfile && userId && email) {
+            try {
+              const defaultName = email.split('@')[0];
+              const { data: createdProfile } = await supabase
+                .from('users')
+                .upsert({
+                  id: userId,
+                  email: email,
+                  full_name: defaultName,
+                  role: 'agent',
+                  wallet_balance: 0,
+                  password_hash: 'supabase_auth',
+                  is_active: true,
+                })
+                .select('*')
+                .single();
+              if (createdProfile) {
+                activeProfile = createdProfile;
+              }
+            } catch (healErr) {
+              console.warn('Profile self-heal notice:', healErr);
+            }
+          }
+
+          const fullName = activeProfile?.full_name || email;
           const nameParts = fullName.split(' ');
           const userObj: UserProfile = {
             id: userId,
@@ -26,11 +51,11 @@ export const authApi = baseApi.injectEndpoints({
             full_name: fullName,
             firstname: nameParts[0] || email.split('@')[0],
             lastname: nameParts.slice(1).join(' ') || '',
-            role: (profile?.role as UserRole) || 'operator',
-            wallet_balance: profile?.wallet_balance || 0,
-            agent_nin_price: profile?.agent_nin_price,
-            agent_bvn_price: profile?.agent_bvn_price,
-            created_at: profile?.created_at,
+            role: (activeProfile?.role as UserRole) || 'agent',
+            wallet_balance: activeProfile?.wallet_balance || 0,
+            agent_nin_price: activeProfile?.agent_nin_price,
+            agent_bvn_price: activeProfile?.agent_bvn_price,
+            created_at: activeProfile?.created_at,
           };
 
           return { data: userObj };

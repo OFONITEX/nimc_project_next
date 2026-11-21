@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0"
+    >
+
+    <title>Standard Slip</title>
+
+    <style>
+
+        body,
+        html {
+            margin: 0;
+            padding: 0;
+            background-color: #fff;
+            font-family: 'Helvetica', sans-serif;
+        }
+
+        #pdf-wrapper {
+            width: 210mm;
+            margin: 0 auto;
+            background: #fff;
+        }
+
+        .html2pdf__page-break {
+            page-break-after: always;
+            height: 0;
+            clear: both;
+            border: none;
+            margin: 0;
+            padding: 0;
+        }
+
+        @font-face {
+            font-family: "OCR-B 10 BT";
+            src: url("https://fonts.cdnfonts.com/s/14160/OCR-b___.woff") format("woff");
+        }
+
+
+        
+            .slip-container {
+                width: 210mm;
+                height: 297mm;
+                margin: 0 auto;
+                position: relative;
+                overflow: hidden;
+            }
+
+            .background-image {
+                width: 100%;
+                top: 0;
+                left: 0;
+                z-index: 1;
+            }
+
+            .photo-container {
+                position: absolute;
+                top: 252px;
+                left: 465px;
+                transform: translateX(-240px);
+                width: 100px;
+                height: 123px;
+            }
+
+            .barcode-container {
+                position: absolute;
+                top: 245px;
+                left: 50%;
+                transform: translateX(100px);
+                width: 110px;
+                height: 110px;
+                z-index: 2;
+            }
+
+            .text-field {
+                position: absolute;
+                font-weight: bold;
+                z-index: 2;
+            }
+
+            .lastname {
+                font-family: "OCR-B 10 BT";
+                font-weight: 700;
+                font-size: 12px;
+                top: 250px;
+                left: 410px;
+                transform: translateX(-80px);
+            }
+
+            .firstname {
+                font-family: "OCR-B 10 BT";
+                font-weight: 700;
+                font-size: 12px;
+                top: 288px;
+                left: 410px;
+                transform: translateX(-80px);
+            }
+
+            .dob {
+                font-family: "OCR-B 10 BT";
+                font-weight: 700;
+                font-size: 12px;
+                top: 327px;
+                left: 410px;
+                transform: translateX(-80px);
+            }
+
+            .nin {
+                position: absolute;
+                font-family: "OCR-B 10 BT";
+                font-weight: 700;
+                font-size: 9px;
+                top: 358px;
+                left: 51%;
+                transform: translateX(-120px);
+            }
+
+            .gender {
+                font-family: "OCR-B 10 BT";
+                font-weight: 700;
+                font-size: 12px;
+                top: 480px;
+                left: 50%;
+                transform: translateX(30px);
+            }
+
+            .issue-date {
+                font-family: "OCR-B 10 BT";
+                font-weight: 700;
+                font-size: 9px;
+                top: 510px;
+                left: 50%;
+                transform: translateX(150px);
+            }
+
+            .small-image {
+                width: 100%;
+                height: 100%;
+                object-fit: cover;
+            }
+
+            .mediumt {
+                font-family: "OCR-B 10 BT";
+                font-weight: 400;
+                font-size: 14px;
+            }
+
+            #formatted-text {
+                white-space: normal;
+                font-size: 35px;
+                letter-spacing: 0;
+            }
+
+            .no-photo {
+                width: 100%;
+                height: 100%;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                background: #f0f0f0;
+                font-weight: bold;
+            }
+
+            .r1 {
+                position: absolute;
+                font-family: "OCR-B 10 BT";
+                font-weight: 500;
+                font-size: 12px;
+                top: 339px;
+                left: 242px;
+                padding: 10px;
+                border-radius: 5px;
+                transform: rotate(-32deg);
+                color: #858882;
+            }
+
+            .r2 {
+                position: absolute;
+                font-family: "OCR-B 10 BT";
+                font-weight: 500;
+                font-size: 12px;
+                top: 365px;
+                left: 225px;
+                padding: 10px;
+                border-radius: 5px;
+                transform: rotate(-34deg);
+                color: #858882;
+            }
+
+            .r3 {
+                position: absolute;
+                font-family: "OCR-B 10 BT";
+                font-weight: 500;
+                font-size: 12px;
+                top: 370px;
+                right: 162px;
+                padding: 10px;
+                border-radius: 5px;
+                transform: rotate(39deg);
+                color: #D3D3D3;
+            }
+
+            .r4 {
+                position: absolute;
+                font-family: "OCR-B 10 BT";
+                font-weight: 500;
+                font-size: 12px;
+                top: 210px;
+                right: 185px;
+                padding: 10px;
+                border-radius: 5px;
+                color: #D3D3D3;
+                transform: scale(-1, 1);
+            }
+
+
+        
+    </style>
+</head>
+
+<body>
+
+<div id="pdf-wrapper">
+
+
+
+
+
+    <div class="slip-container">
+
+        <img
+            src="/slip/p2.png"
+            alt="Standard Slip"
+            class="background-image"
+        >
+
+        <div class="photo-container">
+
+            
+                <img
+                    src="[BASE64_IMAGE]"
+                    class="small-image"
+                >
+
+            
+        </div>
+
+        <div class="barcode-container text-field">
+
+            
+                <img
+                    src="[BASE64_IMAGE]"
+                    class="small-image"
+                >
+
+            
+        </div>
+
+        <div class="lastname text-field">
+            <p>CHIRKWAGH</p>
+        </div>
+
+        <div class="firstname text-field">
+            <p>
+                ONOV,
+                PETER            </p>
+        </div>
+
+        <div class="dob text-field">
+            <p>12-04-1956</p>
+        </div>
+
+        <div class="nin">
+
+            <p
+                id="formatted-text"
+                class="mediumt"
+            >
+                8642 829 0744            </p>
+
+        </div>
+
+        <div class="gender text-field">
+            <p></p>
+        </div>
+
+        <div class="issue-date text-field">
+            <p>16 NOV 2026</p>
+        </div>
+
+        <div class="r1">
+            <p>86428290744</p>
+        </div>
+
+        <div class="r2">
+            <p>86428290744</p>
+        </div>
+
+        <div class="r3">
+            <p>86428290744</p>
+        </div>
+
+        <div class="r4">
+            <p>86428290744</p>
+        </div>
+
+    </div>
+
+
+
+
+
+
+
+</div>
+
+
+<script
+    src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"
+></script>
+
+<script>
+
+    /*
+    |--------------------------------------------------------------------------
+    | DEBUG MODE
+    |--------------------------------------------------------------------------
+    |
+    | Add:
+    |
+    | &debug=1
+    |
+    | to inspect the rendered slip before PDF conversion.
+    |
+    */
+
+    const isDebug =
+        false;
+
+
+    document.addEventListener(
+        'DOMContentLoaded',
+        () => {
+
+            /*
+            |--------------------------------------------------------------------------
+            | NUMBER FORMAT
+            |--------------------------------------------------------------------------
+            */
+            document
+                .querySelectorAll('#formatted-text')
+                .forEach(el => {
+
+                    let text =
+                        el.textContent.trim();
+
+                    let digits =
+                        text.replace(/\D/g, '');
+
+                    if (
+                        digits.length === 11
+                        && !text.includes(' ')
+                    ) {
+
+                        el.textContent =
+                            digits.replace(
+                                /(\d{4})(\d{3})(\d{4})/,
+                                '$1 $2 $3'
+                            );
+                    }
+                });
+
+
+            /*
+            |--------------------------------------------------------------------------
+            | DEBUG
+            |--------------------------------------------------------------------------
+            */
+            if (isDebug) {
+                return;
+            }
+
+
+            /*
+            |--------------------------------------------------------------------------
+            | PDF ELEMENT
+            |--------------------------------------------------------------------------
+            */
+            const element =
+                document.getElementById(
+                    'pdf-wrapper'
+                );
+
+
+            /*
+            |--------------------------------------------------------------------------
+            | MULTIPLE RESULTS
+            |--------------------------------------------------------------------------
+            */
+            const isMultiResult =
+                false;
+
+
+            /*
+            |--------------------------------------------------------------------------
+            | PDF SIZE
+            |--------------------------------------------------------------------------
+            */
+            let jsPdfFormat =
+                'a4';
+
+            if (!isMultiResult) {
+
+                const widthMm =
+                    (
+                        element.offsetWidth
+                        * 25.4
+                    )
+                    / 96;
+
+                const heightMm =
+                    (
+                        element.offsetHeight
+                        * 25.4
+                    )
+                    / 96;
+
+                jsPdfFormat = [
+                    widthMm,
+                    heightMm
+                ];
+            }
+
+
+            /*
+            |--------------------------------------------------------------------------
+            | HTML2PDF OPTIONS
+            |--------------------------------------------------------------------------
+            */
+            const opt = {
+
+                margin: 0,
+
+                filename:
+                    "86428290744_standard_slip_7de0d558.pdf",
+
+                image: {
+                    type: 'jpeg',
+                    quality: 0.98
+                },
+
+                html2canvas: {
+
+                    scale: 3,
+
+                    useCORS: true,
+
+                    allowTaint: false,
+
+                    logging: false,
+
+                    backgroundColor: '#ffffff',
+
+                    height:
+                        element.scrollHeight,
+
+                    windowHeight:
+                        element.scrollHeight,
+
+                    scrollX: 0,
+
+                    scrollY: 0
+                },
+
+                jsPDF: {
+
+                    unit: 'mm',
+
+                    format:
+                        jsPdfFormat,
+
+                    orientation:
+                        'portrait'
+                },
+
+                pagebreak: {
+                    mode: ['css']
+                }
+            };
+
+
+            /*
+            |--------------------------------------------------------------------------
+            | GENERATE PDF
+            |--------------------------------------------------------------------------
+            */
+            html2pdf()
+                .from(element)
+                .set(opt)
+                .save()
+                .then(() => {
+
+                    setTimeout(
+                        () => {
+
+                            window.close();
+
+                            if (!window.closed) {
+
+                                document.body.innerHTML = `
+                                    <div
+                                        style="
+                                            text-align:center;
+                                            margin-top:100px;
+                                            font-size:18px;
+                                            color:green;
+                                            font-family:sans-serif;
+                                        "
+                                    >
+                                        Download complete! You can close this tab now.
+                                    </div>
+                                `;
+                            }
+
+                        },
+                        800
+                    );
+
+                })
+                .catch(error => {
+
+                    console.error(
+                        'PDF generation failed:',
+                        error
+                    );
+
+                    document.body.insertAdjacentHTML(
+                        'afterbegin',
+                        `
+                        <div
+                            style="
+                                padding:15px;
+                                background:#fee2e2;
+                                color:#991b1b;
+                                font-family:sans-serif;
+                                text-align:center;
+                            "
+                        >
+                            Unable to generate PDF. Please request a fresh download link and try again.
+                        </div>
+                        `
+                    );
+
+                });
+
+        }
+    );
+
+</script>
+
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"45094224528a46eda808b1b51df0cb71","r":1,"spa":2}' crossorigin="anonymous"></script>
+</body>
+</html>
