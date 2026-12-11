@@ -3,7 +3,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Home, IdCard, ShieldCheck, CreditCard, Wallet } from 'lucide-react';
+import { Home, IdCard, ShieldCheck, FileText, Wallet } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export function MobileBottomNav() {
@@ -14,7 +14,7 @@ export function MobileBottomNav() {
     { label: 'Home', href: '/dashboard', icon: <Home className="h-5 w-5" />, active: cleanPath === '/dashboard' },
     { label: 'NIN', href: '/verify', icon: <IdCard className="h-5 w-5" />, active: cleanPath.startsWith('/verify') },
     { label: 'Validate', href: '/validation', icon: <ShieldCheck className="h-5 w-5" />, active: cleanPath.startsWith('/validation') },
-    { label: 'BVN', href: '/bvn', icon: <CreditCard className="h-5 w-5" />, active: cleanPath.startsWith('/bvn') },
+    { label: 'IPE', href: '/ipe', icon: <FileText className="h-5 w-5" />, active: cleanPath.startsWith('/ipe') },
     { label: 'Wallet', href: '/fund', icon: <Wallet className="h-5 w-5" />, active: cleanPath === '/fund' },
   ];
 

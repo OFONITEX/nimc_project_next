@@ -27,6 +27,11 @@ import { useAppSelector, useAppDispatch } from '@/redux/hooks';
 import { updateWalletBalance } from '@/redux/slices/authSlice';
 import { formatMoney } from '@/helpers/format/formatMoney';
 import { supabase } from '@/lib/supabase/client';
+import {
+  defaultReplyForIpeStatus,
+  isNoiseIpeReply,
+  mapIpeProviderStatus,
+} from '@/lib/ipeReport';
 
 interface ReplyModal {
   open: boolean;
@@ -64,7 +69,7 @@ export function IpeClearancePage() {
     try {
       const saved = sessionStorage.getItem('ipe_test_history');
       if (saved) setTestHistory(JSON.parse(saved));
-    } catch {}
+    } catch { }
   }, []);
 
   // Auto-connect to Special IPE (READY FOR ABIS) or Standard IPE from URL parameters
@@ -113,49 +118,196 @@ export function IpeClearancePage() {
   const ipeCost = isAdmin ? 350 : (isAgent ? 600 : 1500);
   const costDisplay = formatMoney(ipeCost);
 
-  // Special IPE Pricing: Admin (brinoekanem@gmail.com) = ₦500, all other accounts = ₦1,000
-  const specialIpeCost = isAdmin ? 500 : 1000;
+  // Special IPE Pricing: Admin (brinoekanem@gmail.com) = ₦500, Agent = ₦1,000, Operator = ₦1,500
+  const specialIpeCost = isAdmin ? 500 : (isOperator ? 1500 : 1000);
   const specialCostDisplay = formatMoney(specialIpeCost);
 
+  const lastPollAtRef = React.useRef<Record<string, number>>({});
+
   const loadIpeHistory = React.useCallback(async () => {
-    if (!currentUser?.id && !currentUser?.email) return;
+    if (!currentUser?.id && !currentUser?.email) return [];
     try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token;
+
+      try {
+        const apiResp = await fetch('/api/ipe-history/', {
+          cache: 'no-store',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (apiResp.ok) {
+          const apiData = await apiResp.json();
+          const rowsList = Array.isArray(apiData?.rows)
+            ? apiData.rows
+            : Array.isArray(apiData?.records)
+              ? apiData.records
+              : null;
+          if (apiData?.success && rowsList) {
+            setHistoryRows(rowsList);
+            return rowsList;
+          }
+        }
+      } catch {
+        // Fallback to direct scoped Supabase read below
+      }
+
       let query = supabase
         .from('verification_history')
         .select('*')
-        .or('service_type.ilike.%ipe%,service_type.ilike.%clearance%')
+        .ilike('service_type', '%ipe%')
+        .not('service_type', 'ilike', '%modification%')
         .order('created_at', { ascending: false })
         .limit(100);
 
-      if (!isAdmin) {
-        if (currentUser?.id && currentUser?.email) {
-          query = query.or(`user_id.eq.${currentUser.id},user_email.eq.${currentUser.email}`);
-        } else if (currentUser?.id) {
-          query = query.eq('user_id', currentUser.id);
-        } else if (currentUser?.email) {
-          query = query.eq('user_email', currentUser.email);
-        } else {
-          setHistoryRows([]);
-          return [];
-        }
+      const userEmail = (currentUser?.email || '').toLowerCase().trim();
+      if (currentUser?.id && userEmail) {
+        query = query.or(`user_id.eq.${currentUser.id},user_email.ilike.${userEmail}`);
+      } else if (currentUser?.id) {
+        query = query.eq('user_id', currentUser.id);
+      } else if (userEmail) {
+        query = query.ilike('user_email', userEmail);
+      } else {
+        setHistoryRows([]);
+        return [];
       }
+
       const { data } = await query;
-      let rows = data || [];
-      if (!isAdmin) {
-        rows = rows.filter((r: any) =>
-          (currentUser?.id && r.user_id === currentUser.id) ||
-          (currentUser?.email && (r.user_email || '').toLowerCase().trim() === (currentUser.email || '').toLowerCase().trim())
-        );
-      }
+      const rows = (data || []).filter(
+        (r: any) =>
+          !String(r.service_type || '').toLowerCase().includes('modification') &&
+          ((currentUser?.id && r.user_id === currentUser.id) ||
+            (userEmail && (r.user_email || '').toLowerCase().trim() === userEmail))
+      );
       setHistoryRows(rows);
       return rows;
     } catch (e) {
       console.warn('IPE history load error:', e);
       return [];
     }
-  }, [currentUser?.id, currentUser?.email, isAdmin]);
+  }, [currentUser?.id, currentUser?.email]);
 
-  React.useEffect(() => { loadIpeHistory(); }, [loadIpeHistory]);
+  React.useEffect(() => {
+    loadIpeHistory();
+  }, [loadIpeHistory]);
+
+  // Real-time stream from Supabase Postgres Changes + 12s refresh
+  React.useEffect(() => {
+    if (!currentUser?.id && !currentUser?.email) return;
+
+    const channelName = `ipe-live-${currentUser?.id || currentUser?.email || 'anon'}`;
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'verification_history' },
+        (payload: any) => {
+          const rec = payload?.new || payload?.old;
+          if (!rec) {
+            loadIpeHistory();
+            return;
+          }
+          const st = String(rec.service_type || '').toLowerCase();
+          if ((st.includes('ipe') || st.includes('clearance')) && !st.includes('modification')) {
+            loadIpeHistory();
+          }
+        }
+      )
+      .subscribe();
+
+    const interval = setInterval(() => {
+      loadIpeHistory();
+    }, 12000);
+
+    return () => {
+      clearInterval(interval);
+      supabase.removeChannel(channel);
+    };
+  }, [currentUser?.id, currentUser?.email, loadIpeHistory]);
+
+  // Gentle live provider status stream for active (new/pending/processing) IPE jobs
+  React.useEffect(() => {
+    if (!currentUser?.id && !currentUser?.email) return;
+    let isCancelled = false;
+
+    const pollActiveJobs = async () => {
+      const candidates = historyRows.filter((r) => {
+        const s = String(r.status || '').toLowerCase().trim();
+        const tid = (r.query_value || r.reference || '').replace(/[^A-Za-z0-9]/g, '').trim().toUpperCase();
+        if (!tid || tid.startsWith('IPE_TEST')) return false;
+        const isActive =
+          s === 'new' ||
+          s === 'pending' ||
+          s === 'processing' ||
+          s === 'submitted' ||
+          s === 'queued' ||
+          s.includes('in-progress') ||
+          s.includes('in progress') ||
+          /tracking\s*id\s*not\s*found/i.test(String(r.reply || ''));
+        if (!isActive) return false;
+        const lastAt = lastPollAtRef.current[tid] || 0;
+        return Date.now() - lastAt >= 15000;
+      });
+
+      if (candidates.length === 0) return;
+
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token;
+
+      for (const row of candidates.slice(0, 3)) {
+        if (isCancelled) break;
+        const tid = (row.query_value || row.reference || '').replace(/[^A-Za-z0-9]/g, '').trim().toUpperCase();
+        lastPollAtRef.current[tid] = Date.now();
+        try {
+          const resp = await fetch('/api/ipe-status', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({
+              tracking_id: tid,
+              reference: row.reference,
+              batch_id: row.reference,
+              service_mode: /special/i.test(String(row.service_type || '')) ? 'special' : 'standard',
+            }),
+          });
+          const data = await resp.json();
+          if (isCancelled) break;
+          if (data?.refund?.new_balance !== undefined) {
+            dispatch(updateWalletBalance(data.refund.new_balance));
+          }
+          if (data?.status) {
+            const nextStatus = mapIpeProviderStatus(data.status, data.status === 'refunded');
+            const nextReply =
+              data.reply && !isNoiseIpeReply(data.reply)
+                ? data.reply
+                : defaultReplyForIpeStatus(nextStatus);
+            setHistoryRows((prev) =>
+              prev.map((r) =>
+                r.query_value === tid || r.reference === tid
+                  ? {
+                    ...r,
+                    status: nextStatus,
+                    reply: nextReply,
+                    download_url: data.download_url || r.download_url,
+                  }
+                  : r
+              )
+            );
+          }
+          if (data?.rate_limited) break;
+        } catch {
+          // Non-fatal poll error
+        }
+      }
+    };
+
+    const timer = setInterval(pollActiveJobs, 30000);
+    return () => {
+      isCancelled = true;
+      clearInterval(timer);
+    };
+  }, [currentUser?.id, currentUser?.email, historyRows, dispatch]);
 
   const handleSubmitIpe = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -199,7 +351,7 @@ export function IpeClearancePage() {
         };
         setTestHistory((prev) => {
           const next = [testRow, ...prev.filter((r) => r.query_value !== cleanId)];
-          try { sessionStorage.setItem('ipe_test_history', JSON.stringify(next)); } catch {}
+          try { sessionStorage.setItem('ipe_test_history', JSON.stringify(next)); } catch { }
           return next;
         });
         setStatusMsg({ type: 'success', text: `${isSpecial ? `Special IPE (${category})` : 'IPE Clearance'} submitted in Test Mode! Tracking ID: ${cleanId}`, ref: testRef });
@@ -222,9 +374,61 @@ export function IpeClearancePage() {
       const result = await resp.json();
       if (result.success) {
         if (result.new_balance !== undefined) dispatch(updateWalletBalance(result.new_balance));
-        setStatusMsg({ type: 'success', text: `${isSpecial ? `Special IPE (${category})` : 'IPE Clearance'} submitted! Tracking ID ${cleanId} forwarded for processing.`, ref: result.reference || cleanId });
+        const initLabel = String(result.status || 'new').toUpperCase();
+        setStatusMsg({
+          type: 'success',
+          text: `${isSpecial ? `Special IPE (${category})` : 'IPE Clearance'} submitted (${initLabel})! Tracking ID ${cleanId} is live on your queue.`,
+          ref: result.reference || cleanId,
+        });
         setTrackingId('');
+        if (result.record) {
+          setHistoryRows((prev) => [
+            result.record,
+            ...prev.filter((r) => r.id !== result.record.id),
+          ]);
+        }
         loadIpeHistory();
+
+        // Schedule an automatic live provider status check 5s after submission
+        const submittedBatch = result.batch_id || result.reference || '';
+        const submittedMode = isSpecial ? 'special' : 'standard';
+        setTimeout(async () => {
+          try {
+            const { data: { session: freshSess } } = await supabase.auth.getSession();
+            const freshToken = freshSess?.access_token || token;
+            const stResp = await fetch('/api/ipe-status', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(freshToken ? { Authorization: `Bearer ${freshToken}` } : {}),
+              },
+              body: JSON.stringify({
+                tracking_id: cleanId,
+                reference: submittedBatch,
+                batch_id: submittedBatch,
+                service_mode: submittedMode,
+              }),
+            });
+            const stData = await stResp.json();
+            if (stData?.refund?.new_balance !== undefined) {
+              dispatch(updateWalletBalance(stData.refund.new_balance));
+            }
+            if (stData?.status) {
+              const liveSt = mapIpeProviderStatus(stData.status, stData.status === 'refunded');
+              const liveRep =
+                stData.reply && !isNoiseIpeReply(stData.reply)
+                  ? stData.reply
+                  : defaultReplyForIpeStatus(liveSt);
+              setHistoryRows((prev) =>
+                prev.map((r) =>
+                  r.query_value === cleanId || r.reference === submittedBatch
+                    ? { ...r, status: liveSt, reply: liveRep, download_url: stData.download_url || r.download_url }
+                    : r
+                )
+              );
+            }
+          } catch {}
+        }, 5000);
       } else {
         setStatusMsg({ type: 'error', text: result.error || 'Failed to submit IPE clearance request.' });
       }
@@ -235,11 +439,7 @@ export function IpeClearancePage() {
     }
   };
 
-  const isGenericReply = (msg?: string) => {
-    if (!msg || typeof msg !== 'string') return true;
-    const s = msg.trim().toLowerCase();
-    return s.includes('ipe request status') || s.includes('connecting') || s === 'pending' || s === 'processing' || s === 'success' || s === 'ok';
-  };
+  const isGenericReply = (msg?: string) => isNoiseIpeReply(msg);
 
   const handleViewReply = async (row: any) => {
     const tid = (row.query_value || row.reference || '').replace(/[^A-Za-z0-9]/g, '').trim().toUpperCase();
@@ -275,17 +475,27 @@ export function IpeClearancePage() {
       const resp = await fetch('/api/ipe-status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ tracking_id: tid, reference: row.reference, batch_id: row.reference }),
+        body: JSON.stringify({
+          tracking_id: tid,
+          reference: row.reference,
+          batch_id: row.reference,
+          service_mode: /special/i.test(String(row.service_type || '')) ? 'special' : 'standard',
+        }),
       });
       const data = await resp.json();
 
       if (data.refund?.new_balance !== undefined) dispatch(updateWalletBalance(data.refund.new_balance));
 
+      const liveStatus = mapIpeProviderStatus(
+        data.status || (data.success ? 'cleared' : row.status || 'new'),
+        data.status === 'refunded' || Boolean(row.refunded)
+      );
       const hasNewValidReply = data.reply && !isGenericReply(data.reply);
       const liveReply = hasNewValidReply
         ? data.reply
-        : (bestInitialReply !== 'Checking gateway for clearance report...' ? bestInitialReply : 'Request is queued and currently being processed.');
-      const liveStatus = data.status || (data.success ? 'cleared' : row.status || 'pending');
+        : bestInitialReply !== 'Checking gateway for clearance report...'
+          ? bestInitialReply
+          : defaultReplyForIpeStatus(liveStatus);
 
       setHistoryRows((prev) =>
         prev.map((r) => (r.query_value === tid || r.reference === tid)
@@ -309,8 +519,15 @@ export function IpeClearancePage() {
     setIsRefreshing(true);
     const allRows = [...testHistory, ...historyRows];
     const pendingRows = allRows.filter((r) => {
-      const s = String(r.status || '').toLowerCase();
-      return s === 'pending' || s === 'processing' || s === 'submitted';
+      const s = String(r.status || '').toLowerCase().trim();
+      return (
+        s === 'new' ||
+        s === 'pending' ||
+        s === 'processing' ||
+        s === 'submitted' ||
+        s === 'queued' ||
+        /tracking\s*id\s*not\s*found/i.test(String(r.reply || ''))
+      );
     });
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -322,19 +539,29 @@ export function IpeClearancePage() {
           const resp = await fetch('/api/ipe-status', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-            body: JSON.stringify({ tracking_id: tid, reference: row.reference, batch_id: row.reference }),
+            body: JSON.stringify({
+              tracking_id: tid,
+              reference: row.reference,
+              batch_id: row.reference,
+              service_mode: /special/i.test(String(row.service_type || '')) ? 'special' : 'standard',
+            }),
           });
           const data = await resp.json();
           if (data.refund?.new_balance !== undefined) dispatch(updateWalletBalance(data.refund.new_balance));
-          const liveStatus = data.status || (data.success ? 'cleared' : row.status);
-          const liveReply = data.reply && !isGenericReply(data.reply) ? data.reply : row.reply;
+          const liveStatus = mapIpeProviderStatus(
+            data.status || (data.success ? 'cleared' : row.status),
+            data.status === 'refunded' || Boolean(row.refunded)
+          );
+          const liveReply = data.reply && !isGenericReply(data.reply)
+            ? data.reply
+            : defaultReplyForIpeStatus(liveStatus);
           setHistoryRows((prev) =>
             prev.map((r) => (r.query_value === tid || r.reference === tid)
               ? { ...r, status: liveStatus, reply: liveReply, download_url: data.download_url || r.download_url }
               : r
             )
           );
-        } catch {}
+        } catch { }
       }
     } finally {
       setIsRefreshing(false);
@@ -350,10 +577,17 @@ export function IpeClearancePage() {
   };
 
   const getStatusBadge = (status?: string, reply?: string) => {
-    const s = String(status || '').toLowerCase();
-    const r = String(reply || '').toLowerCase();
+    const s = String(status || '').trim().toLowerCase();
+    const r = String(reply || '').trim().toLowerCase();
     const isRefunded = s.includes('refund') || r.includes('refund') || r.includes('credited back');
 
+    if (isRefunded) {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-[#f3e8ff] text-[#7e22ce] border border-[#e9d5ff]">
+          Refunded
+        </span>
+      );
+    }
     if (s.includes('clear') || s.includes('complete') || s.includes('success') || s.includes('approv') || s.includes('verified') || s.includes('passed')) {
       return (
         <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-[#dcfce7] text-[#15803d] border border-[#bbf7d0]">
@@ -361,30 +595,30 @@ export function IpeClearancePage() {
         </span>
       );
     }
-    if (isRefunded || s.includes('fail') || s.includes('reject') || s.includes('cancel') || s.includes('declin')) {
-      if (isRefunded) {
-        return (
-          <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-[#f3e8ff] text-[#7e22ce] border border-[#e9d5ff]">
-            Refunded
-          </span>
-        );
-      }
+    if (s.includes('fail') || s.includes('reject') || s.includes('cancel') || s.includes('declin')) {
       return (
         <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-[#fee2e2] text-[#b91c1c] border border-[#fecaca]">
           Failed
         </span>
       );
     }
-    if (s.includes('process') || s.includes('in-progress') || s.includes('in progress') || s.includes('review') || s.includes('work')) {
+    if (s.includes('process') || s.includes('in-progress') || s.includes('in progress') || s.includes('in_progress') || s.includes('review') || s.includes('work') || s.includes('treat')) {
       return (
         <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-[#e0f2fe] text-[#0369a1] border border-[#bae6fd]">
-          In Progress
+          Processing
+        </span>
+      );
+    }
+    if (s === 'new' || s === 'submitted' || s === 'fresh') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-[#dbeafe] text-[#1d4ed8] border border-[#bfdbfe]">
+          New
         </span>
       );
     }
     return (
       <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-[#fef3c7] text-[#b45309] border border-[#fde68a]">
-        Queued
+        Pending
       </span>
     );
   };
@@ -392,10 +626,10 @@ export function IpeClearancePage() {
   const allRows = [...testHistory, ...historyRows];
   const filteredRows = searchQuery.trim()
     ? allRows.filter((r) =>
-        (r.query_value || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (r.reference || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (r.user_email || '').toLowerCase().includes(searchQuery.toLowerCase())
-      )
+      (r.query_value || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (r.reference || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (r.user_email || '').toLowerCase().includes(searchQuery.toLowerCase())
+    )
     : allRows;
 
   return (
@@ -540,7 +774,7 @@ export function IpeClearancePage() {
             </div>
             <button
               type="button"
-              onClick={() => {}}
+              onClick={() => { }}
               className="inline-flex items-center justify-center rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] text-white px-4 py-1.5 text-xs font-bold transition-colors shadow-xs"
             >
               Search
@@ -603,7 +837,7 @@ export function IpeClearancePage() {
                     type="button"
                     onClick={() => handleViewReply(row)}
                     disabled={isBusy}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] text-white px-4 py-2 text-xs font-bold transition-all shadow-xs disabled:opacity-60 shrink-0 w-full sm:w-auto"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#008751] hover:bg-[#007043] text-white px-4 py-2 text-xs font-bold transition-all shadow-xs disabled:opacity-60 shrink-0 w-full sm:w-auto cursor-pointer"
                   >
                     {isBusy ? (
                       <><RefreshCw className="h-3 w-3 animate-spin" /> Loading...</>

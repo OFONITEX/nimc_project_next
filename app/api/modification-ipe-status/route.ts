@@ -85,13 +85,17 @@ export async function POST(request: NextRequest) {
       upstreamResJson?.data?.message ||
       'Modification IPE status checked successfully';
 
+    const typeSuffix =
+      upstreamResJson?.data?.type && !liveMessage.includes('[Type:')
+        ? ` [Type: ${upstreamResJson.data.type}]`
+        : '';
+
     try {
       await supabase
         .from('verification_history')
         .update({
           status: String(liveStatus).toLowerCase(),
-          reply: liveMessage,
-          updated_at: new Date().toISOString(),
+          reply: `${liveMessage}${typeSuffix}`,
         })
         .eq('query_value', cleanId)
         .eq('service_type', 'modification_ipe');

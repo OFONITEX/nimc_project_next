@@ -240,3 +240,4 @@ if (fs.existsSync(brainDir)) {
   fs.writeFileSync(outPath2, pdfBuffer);
   console.log(`[Generated] Brain Artifact PDF: ${outPath2} (${pdfBuffer.length} bytes)`);
 }
+

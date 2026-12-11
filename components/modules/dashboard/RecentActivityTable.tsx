@@ -11,8 +11,13 @@ export interface RecentActivityTableProps {
 }
 
 export function RecentActivityTable({ userId }: RecentActivityTableProps) {
+  const isDevDummy =
+    !userId ||
+    userId === 'dev-local-user-id' ||
+    userId === '00000000-0000-0000-0000-000000000001';
+
   const { data: history = [], isLoading, isError } = useGetVerificationHistoryQuery(userId, {
-    skip: !userId,
+    skip: isDevDummy,
   });
 
   const [now, setNow] = React.useState(Date.now());

@@ -27,14 +27,11 @@ import { formatMoney } from '@/helpers/format/formatMoney';
 import { supabase } from '@/lib/supabase/client';
 
 const MODIFICATION_TYPES = [
-  'Date of Birth',
-  'Change of Name',
-  'Change of Address',
-  'Change of Phone Number',
-  'Gender Correction',
-  'State/LGA of Origin',
-  'Other Modification',
-];
+  { value: 'Date of Birth', label: 'Date of Birth' },
+  { value: 'Name', label: 'Change of Name' },
+  { value: 'Address', label: 'Change of Address' },
+  { value: 'Phone', label: 'Change of Phone Number' },
+] as const;
 
 interface StatusResult {
   tracking_id: string;
@@ -172,7 +169,7 @@ export function ModificationIpePage() {
           ref: result.data?.reference || result.reference,
         });
         setTrackingId('');
-        loadHistory();
+        await loadHistory();
       } else {
         setSubmitMsg({
           type: 'error',
@@ -234,13 +231,20 @@ export function ModificationIpePage() {
           type: result.data?.type,
         });
 
-        // Update local history table item if present
+        if (result.refund?.new_balance !== undefined) {
+          dispatch(updateWalletBalance(result.refund.new_balance));
+        }
+
+        // Update local history table item while preserving extracted modification type
         setHistoryRows((prev) =>
-          prev.map((r) =>
-            r.query_value === idToLookup
-              ? { ...r, status: String(liveStatus).toLowerCase(), reply: liveMsg }
-              : r
-          )
+          prev.map((r) => {
+            if (r.query_value !== idToLookup) return r;
+            const existingType = String(r.reply || '').match(/\[Type:\s*([^\]]+)\]/i)?.[1];
+            const typeTag = result.data?.type || existingType;
+            const updatedReply =
+              typeTag && !liveMsg.includes('[Type:') ? `${liveMsg} [Type: ${typeTag}]` : liveMsg;
+            return { ...r, status: String(liveStatus).toLowerCase(), reply: updatedReply };
+          })
         );
       } else {
         setCheckError(result.error || 'Failed to retrieve status from gateway.');
@@ -382,8 +386,8 @@ export function ModificationIpePage() {
                 className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-gray-900 shadow-2xs focus:border-[#d97706] focus:outline-none focus:ring-2 focus:ring-[#d97706]/20"
               >
                 {MODIFICATION_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
+                  <option key={t.value} value={t.value}>
+                    {t.label}
                   </option>
                 ))}
               </select>
@@ -492,7 +496,7 @@ export function ModificationIpePage() {
                 </Button>
               </div>
               <p className="text-[11px] text-gray-500 mt-1">
-                Query upstream `/api/v1/modification_ipe_status.php` live.
+                Check live clearance status for your modification tracking ID.
               </p>
             </div>
 
@@ -613,7 +617,7 @@ export function ModificationIpePage() {
                         </div>
                       </td>
                       <td className="py-3 px-4 text-gray-700 font-medium">
-                        {row.category || 'Date of Birth'}
+                        {row.category || String(row.reply || '').match(/\[Type:\s*([^\]]+)\]/i)?.[1] || 'Date of Birth'}
                       </td>
                       <td className="py-3 px-4 font-mono text-gray-500">
                         {row.reference || '—'}

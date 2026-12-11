@@ -14,17 +14,20 @@ import {
   FileSignature,
   GraduationCap,
   FileEdit,
+  Unlink,
   Bot,
   BookOpen,
   Headphones,
 } from 'lucide-react';
-import { useAppSelector } from '@/redux/hooks';
+import { useAppDispatch, useAppSelector } from '@/redux/hooks';
+import { updateWalletBalance } from '@/redux/slices/authSlice';
 import { formatMoney } from '@/helpers/format/formatMoney';
 import { supabase } from '@/lib/supabase/client';
 import { RecentActivityTable } from './RecentActivityTable';
 import { DedicatedAccountCard } from './DedicatedAccountCard';
 
 export function DashboardPage() {
+  const dispatch = useAppDispatch();
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const [todayCount, setTodayCount] = React.useState<number | string>('—');
   const [totalCount, setTotalCount] = React.useState<number | string>('—');
@@ -35,22 +38,69 @@ export function DashboardPage() {
     currentUser?.role === 'admin';
   const isAgent = currentUser?.role === 'agent';
 
+  // Handle Monnify checkout return on /dashboard
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const ref = params.get('monnify_ref') || params.get('paymentReference') || params.get('transactionReference');
+    const amt = parseFloat(params.get('amount') || '0');
+    const em = params.get('email') || currentUser?.email || '';
+    if (ref) {
+      (async () => {
+        try {
+          const res = await fetch(`/api/monnify-verify?paymentReference=${encodeURIComponent(ref)}&amount=${amt}&email=${encodeURIComponent(em)}`);
+          const data = await res.json().catch(() => ({}));
+          if (data?.walletCredited && data.newBalance !== null && data.newBalance !== undefined) {
+            setLiveBalance(data.newBalance);
+            dispatch(updateWalletBalance(data.newBalance));
+          }
+        } catch {}
+      })();
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }, [currentUser?.email, dispatch]);
+
   React.useEffect(() => {
     if (!currentUser?.id) return;
     setLiveBalance(currentUser.wallet_balance || 0);
 
     async function loadDashboardStats() {
-      if (!currentUser?.id) return;
+      if (
+        !currentUser?.id ||
+        currentUser.id === 'dev-local-user-id' ||
+        currentUser.id === '00000000-0000-0000-0000-000000000001'
+      ) {
+        return;
+      }
 
-      // 1. Fetch live wallet balance
+      // 1. Fetch live wallet balance (with same-origin /api/auth/me fallback)
       try {
+        let fetchedBal: number | null = null;
         const { data } = await supabase
           .from('users')
           .select('wallet_balance')
           .eq('id', currentUser.id)
           .single();
         if (data?.wallet_balance !== undefined) {
-          setLiveBalance(parseFloat(data.wallet_balance) || 0);
+          fetchedBal = parseFloat(data.wallet_balance) || 0;
+        } else {
+          const { data: { session } } = await supabase.auth.getSession();
+          if (session?.access_token) {
+            const meRes = await fetch('/api/auth/me', {
+              cache: 'no-store',
+              headers: { Authorization: `Bearer ${session.access_token}` },
+            });
+            if (meRes.ok) {
+              const meJson = await meRes.json().catch(() => null);
+              if (meJson?.success && meJson.user?.wallet_balance !== undefined) {
+                fetchedBal = parseFloat(meJson.user.wallet_balance) || 0;
+              }
+            }
+          }
+        }
+        if (fetchedBal !== null) {
+          setLiveBalance(fetchedBal);
+          dispatch(updateWalletBalance(fetchedBal));
         }
       } catch (err) {
         console.warn('Live balance load warning:', err);
@@ -176,7 +226,16 @@ export function DashboardPage() {
       color: 'text-[#880e4f]',
       name: 'Data Correction',
       desc: 'Fix incorrect records',
-      price: '₦5,000',
+      price: '',
+    },
+    {
+      href: '/delink',
+      icon: <Unlink className="h-5 w-5" />,
+      bg: 'bg-[#ecfdf5]',
+      color: 'text-[#008751]',
+      name: 'Self Service Delink',
+      desc: 'NIN self-service delink',
+      price: '₦6,000',
     },
     {
       href: '/ai',
@@ -190,49 +249,25 @@ export function DashboardPage() {
   ];
 
   return (
-    <div className="space-y-5 sm:space-y-6 max-w-5xl mx-auto min-w-0">
-      {/* ── 1. Greeting Banner ── */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#004d2e] to-[#008751] p-4 sm:p-7 text-white shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
-        <div className="z-10 min-w-0">
-          <h2 className="text-lg sm:text-2xl font-extrabold text-white tracking-tight">
-            Welcome, {displayName}
-          </h2>
-          <p className="text-xs sm:text-sm text-white/80 mt-0.5">
-            Welcome to your identity management portal
-          </p>
-        </div>
-
-        <div className="z-10 sm:text-right shrink-0 flex items-center sm:flex-col justify-between sm:justify-start border-t border-white/10 pt-2.5 sm:border-0 sm:pt-0">
-          <div className="text-[11px] sm:text-xs font-semibold text-white/70 uppercase tracking-wider">
-            Wallet Balance
-          </div>
-          <div className="text-xl sm:text-3xl font-black text-white tracking-tight leading-tight mt-0.5">
-            {formatMoney(liveBalance)}
-          </div>
-        </div>
-
-        {/* Decorative circle backdrop */}
-        <div className="absolute -right-10 -top-14 h-48 w-48 rounded-full bg-white/5 pointer-events-none" />
-      </div>
-
-      {/* ── 2. Dedicated Virtual Bank Account Card ── */}
+    <div className="space-y-3.5 sm:space-y-4 max-w-5xl mx-auto min-w-0">
+      {/* ── 1. Dedicated Virtual Bank Account Card (Green Header Card) ── */}
       <DedicatedAccountCard />
 
-      {/* ── 3. Stat Cards Grid (2 per row on mobile, 4 on desktop) ── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+      {/* ── 2. Stat Cards Grid (2 per row on mobile, 4 on desktop) ── */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
         {/* Wallet Card */}
-        <div className="flex items-center sm:items-start gap-2.5 sm:gap-3.5 rounded-xl sm:rounded-2xl border border-black/10 bg-white p-3 sm:p-5 shadow-xs transition-all hover:shadow-sm hover:-translate-y-0.5 min-w-0">
-          <div className="flex h-9 w-9 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-lg sm:rounded-xl bg-gradient-to-br from-[#008751] to-[#00b369] text-white shadow-2xs">
-            <Wallet className="h-4 w-4 sm:h-6 sm:w-6" />
+        <div className="flex items-center sm:items-start gap-2 sm:gap-3 rounded-xl border border-black/10 bg-white p-2.5 sm:p-3.5 shadow-2xs transition-all hover:shadow-xs hover:-translate-y-0.5 min-w-0">
+          <div className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#008751] to-[#00b369] text-white shadow-2xs">
+            <Wallet className="h-4 w-4" />
           </div>
           <div className="flex flex-col min-w-0 flex-1">
-            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-gray-500 truncate">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 truncate">
               Wallet
             </span>
-            <span className="text-sm sm:text-xl font-black text-gray-900 leading-tight mt-0.5 truncate">
+            <span className="text-xs sm:text-base font-black text-gray-900 leading-tight mt-0.5 truncate">
               {formatMoney(liveBalance)}
             </span>
-            <span className="text-[10px] sm:text-xs font-semibold text-[#008751] mt-1 sm:mt-1.5 truncate">
+            <span className="text-[10px] font-semibold text-[#008751] mt-0.5 truncate">
               <Link href="/fund" className="hover:underline">
                 Top up &rarr;
               </Link>
@@ -241,54 +276,54 @@ export function DashboardPage() {
         </div>
 
         {/* Today's Lookups Card */}
-        <div className="flex items-center sm:items-start gap-2.5 sm:gap-3.5 rounded-xl sm:rounded-2xl border border-black/10 bg-white p-3 sm:p-5 shadow-xs transition-all hover:shadow-sm hover:-translate-y-0.5 min-w-0">
-          <div className="flex h-9 w-9 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-lg sm:rounded-xl bg-gradient-to-br from-[#3b82f6] to-[#2563eb] text-white shadow-2xs">
-            <History className="h-4 w-4 sm:h-6 sm:w-6" />
+        <div className="flex items-center sm:items-start gap-2 sm:gap-3 rounded-xl border border-black/10 bg-white p-2.5 sm:p-3.5 shadow-2xs transition-all hover:shadow-xs hover:-translate-y-0.5 min-w-0">
+          <div className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#3b82f6] to-[#2563eb] text-white shadow-2xs">
+            <History className="h-4 w-4" />
           </div>
           <div className="flex flex-col min-w-0 flex-1">
-            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-gray-500 truncate">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 truncate">
               Today (24h)
             </span>
-            <span className="text-sm sm:text-xl font-black text-gray-900 leading-tight mt-0.5 truncate">
+            <span className="text-xs sm:text-base font-black text-gray-900 leading-tight mt-0.5 truncate">
               {todayCount}
             </span>
-            <span className="text-[10px] sm:text-xs text-gray-400 mt-1 sm:mt-1.5 truncate">
+            <span className="text-[10px] text-gray-400 mt-0.5 truncate">
               Past 24 hours
             </span>
           </div>
         </div>
 
         {/* Total Verifications Card */}
-        <div className="flex items-center sm:items-start gap-2.5 sm:gap-3.5 rounded-xl sm:rounded-2xl border border-black/10 bg-white p-3 sm:p-5 shadow-xs transition-all hover:shadow-sm hover:-translate-y-0.5 min-w-0">
-          <div className="flex h-9 w-9 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-lg sm:rounded-xl bg-gradient-to-br from-[#f59e0b] to-[#f2a900] text-white shadow-2xs">
-            <ShieldCheck className="h-4 w-4 sm:h-6 sm:w-6" />
+        <div className="flex items-center sm:items-start gap-2 sm:gap-3 rounded-xl border border-black/10 bg-white p-2.5 sm:p-3.5 shadow-2xs transition-all hover:shadow-xs hover:-translate-y-0.5 min-w-0">
+          <div className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#f59e0b] to-[#f2a900] text-white shadow-2xs">
+            <ShieldCheck className="h-4 w-4" />
           </div>
           <div className="flex flex-col min-w-0 flex-1">
-            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-gray-500 truncate">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 truncate">
               Total Lookups
             </span>
-            <span className="text-sm sm:text-xl font-black text-gray-900 leading-tight mt-0.5 truncate">
+            <span className="text-xs sm:text-base font-black text-gray-900 leading-tight mt-0.5 truncate">
               {totalCount}
             </span>
-            <span className="text-[10px] sm:text-xs text-gray-400 mt-1 sm:mt-1.5 truncate">
+            <span className="text-[10px] text-gray-400 mt-0.5 truncate">
               {isAdmin ? 'All-time portal' : 'All-time checks'}
             </span>
           </div>
         </div>
 
         {/* Quick Verify Card */}
-        <div className="flex items-center sm:items-start gap-2.5 sm:gap-3.5 rounded-xl sm:rounded-2xl border border-black/10 bg-white p-3 sm:p-5 shadow-xs transition-all hover:shadow-sm hover:-translate-y-0.5 min-w-0">
-          <div className="flex h-9 w-9 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-lg sm:rounded-xl bg-gradient-to-br from-[#8b5cf6] to-[#7c3aed] text-white shadow-2xs">
-            <Zap className="h-4 w-4 sm:h-6 sm:w-6" />
+        <div className="flex items-center sm:items-start gap-2 sm:gap-3 rounded-xl border border-black/10 bg-white p-2.5 sm:p-3.5 shadow-2xs transition-all hover:shadow-xs hover:-translate-y-0.5 min-w-0">
+          <div className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#8b5cf6] to-[#7c3aed] text-white shadow-2xs">
+            <Zap className="h-4 w-4" />
           </div>
           <div className="flex flex-col min-w-0 flex-1">
-            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-gray-500 truncate">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 truncate">
               Quick Verify
             </span>
-            <span className="text-sm sm:text-lg font-black text-gray-900 leading-tight mt-0.5 truncate">
+            <span className="text-xs sm:text-base font-black text-gray-900 leading-tight mt-0.5 truncate">
               NIN Lookup
             </span>
-            <span className="text-[10px] sm:text-xs font-semibold text-[#008751] mt-1 sm:mt-1.5 truncate">
+            <span className="text-[10px] font-semibold text-[#008751] mt-0.5 truncate">
               <Link href="/verify" className="hover:underline">
                 Start now &rarr;
               </Link>
@@ -299,30 +334,32 @@ export function DashboardPage() {
 
       {/* ── 3. SERVICES Section ── */}
       <div>
-        <div className="mb-2.5 sm:mb-3 text-[11px] sm:text-xs font-bold uppercase tracking-wider text-gray-400 px-0.5">
+        <div className="mb-2 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-gray-400 px-0.5">
           Services
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4 items-stretch">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-2.5 items-stretch">
           {services.map((s) => (
             <Link
               key={s.name}
               href={s.href}
-              className="group rounded-xl sm:rounded-2xl border border-black/10 bg-white p-3 sm:p-5 shadow-xs transition-all hover:-translate-y-0.5 hover:shadow-md hover:border-[#008751]/40 flex flex-col gap-1.5 sm:gap-2"
+              className="group rounded-xl border border-black/10 bg-white p-2.5 sm:p-3.5 shadow-2xs transition-all hover:-translate-y-0.5 hover:shadow-xs hover:border-[#008751]/40 flex flex-col gap-1 sm:gap-1.5"
             >
               <div
-                className={`flex h-9 w-9 sm:h-11 sm:w-11 items-center justify-center rounded-lg sm:rounded-xl ${s.bg} ${s.color} mb-0.5`}
+                className={`flex h-8 w-8 items-center justify-center rounded-lg ${s.bg} ${s.color} mb-0.5`}
               >
                 {s.icon}
               </div>
-              <div className="font-bold text-xs sm:text-base text-gray-900 leading-snug group-hover:text-[#008751] transition-colors">
+              <div className="font-bold text-xs sm:text-sm text-gray-900 leading-snug group-hover:text-[#008751] transition-colors">
                 {s.name}
               </div>
-              <div className="text-[11px] sm:text-xs text-gray-500 leading-snug line-clamp-1 sm:line-clamp-none">
+              <div className="text-[10px] sm:text-[11px] text-gray-500 leading-snug line-clamp-1">
                 {s.desc}
               </div>
-              <div className="text-xs sm:text-sm font-black text-[#008751] mt-auto pt-1.5 sm:pt-2">
-                {s.price}
-              </div>
+              {s.price ? (
+                <div className="text-[11px] sm:text-xs font-black text-[#008751] mt-auto pt-1">
+                  {s.price}
+                </div>
+              ) : null}
             </Link>
           ))}
         </div>
@@ -333,46 +370,46 @@ export function DashboardPage() {
 
       {/* ── 5. RESOURCES Section ── */}
       <div>
-        <div className="mb-2.5 sm:mb-3 text-[11px] sm:text-xs font-bold uppercase tracking-wider text-gray-400 px-0.5">
+        <div className="mb-2 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-gray-400 px-0.5">
           Resources
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-2.5">
           <Link
             href="/blog"
-            className="flex items-center gap-3 sm:gap-3.5 rounded-xl sm:rounded-2xl border border-black/10 bg-white p-3.5 sm:p-5 shadow-xs transition-all hover:-translate-y-0.5 hover:shadow-sm"
+            className="flex items-center gap-2.5 sm:gap-3 rounded-xl border border-black/10 bg-white p-2.5 sm:p-3.5 shadow-2xs transition-all hover:-translate-y-0.5 hover:shadow-xs"
           >
-            <div className="flex h-9 w-9 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-lg sm:rounded-xl bg-[#212121] text-white">
-              <BookOpen className="h-4 w-4 sm:h-5 sm:w-5" />
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#212121] text-white">
+              <BookOpen className="h-4 w-4" />
             </div>
             <div className="flex flex-col min-w-0">
-              <span className="font-bold text-xs sm:text-sm text-gray-900 truncate">NIN Blog</span>
-              <span className="text-[11px] sm:text-xs text-gray-500 truncate">Guides &amp; articles on Medium</span>
+              <span className="font-bold text-xs text-gray-900 truncate">NIN Blog</span>
+              <span className="text-[10px] sm:text-[11px] text-gray-500 truncate">Guides &amp; articles on Medium</span>
             </div>
           </Link>
 
           <Link
             href="/contact"
-            className="flex items-center gap-3 sm:gap-3.5 rounded-xl sm:rounded-2xl border border-black/10 bg-white p-3.5 sm:p-5 shadow-xs transition-all hover:-translate-y-0.5 hover:shadow-sm"
+            className="flex items-center gap-2.5 sm:gap-3 rounded-xl border border-black/10 bg-white p-2.5 sm:p-3.5 shadow-2xs transition-all hover:-translate-y-0.5 hover:shadow-xs"
           >
-            <div className="flex h-9 w-9 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-lg sm:rounded-xl bg-[#e8f5e9] text-[#2e7d32]">
-              <Headphones className="h-4 w-4 sm:h-5 sm:w-5" />
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#e8f5e9] text-[#2e7d32]">
+              <Headphones className="h-4 w-4" />
             </div>
             <div className="flex flex-col min-w-0">
-              <span className="font-bold text-xs sm:text-sm text-gray-900 truncate">Contact &amp; Support</span>
-              <span className="text-[11px] sm:text-xs text-gray-500 truncate">WhatsApp, email, social</span>
+              <span className="font-bold text-xs text-gray-900 truncate">Contact &amp; Support</span>
+              <span className="text-[10px] sm:text-[11px] text-gray-500 truncate">WhatsApp, email, social</span>
             </div>
           </Link>
 
           <Link
             href="/fund"
-            className="flex items-center gap-3 sm:gap-3.5 rounded-xl sm:rounded-2xl border border-black/10 bg-white p-3.5 sm:p-5 shadow-xs transition-all hover:-translate-y-0.5 hover:shadow-sm"
+            className="flex items-center gap-2.5 sm:gap-3 rounded-xl border border-black/10 bg-white p-2.5 sm:p-3.5 shadow-2xs transition-all hover:-translate-y-0.5 hover:shadow-xs"
           >
-            <div className="flex h-9 w-9 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-lg sm:rounded-xl bg-[#e6f5ed] text-[#008751]">
-              <Wallet className="h-4 w-4 sm:h-5 sm:w-5" />
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#e6f5ed] text-[#008751]">
+              <Wallet className="h-4 w-4" />
             </div>
             <div className="flex flex-col min-w-0">
-              <span className="font-bold text-xs sm:text-sm text-gray-900 truncate">Fund Wallet</span>
-              <span className="text-[11px] sm:text-xs text-gray-500 truncate">Add money for services</span>
+              <span className="font-bold text-xs text-gray-900 truncate">Fund Wallet</span>
+              <span className="text-[10px] sm:text-[11px] text-gray-500 truncate">Add money for services</span>
             </div>
           </Link>
         </div>

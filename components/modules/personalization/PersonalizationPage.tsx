@@ -81,8 +81,8 @@ export function PersonalizationPage() {
   const isAgent = !isAdmin && currentUser?.role === 'agent';
   const personalizationCost = isAdmin ? 150 : (isAgent ? 300 : 1000);
 
-  // Load personalization history from Supabase with resilient API fallback
-  const loadHistory = async () => {
+  // Load personalization history from Supabase via server API first (full admin visibility), with client fallback
+  const loadHistory = React.useCallback(async () => {
     try {
       if (!currentUser?.id && !currentUser?.email) {
         setHistoryRows([]);
@@ -90,9 +90,31 @@ export function PersonalizationPage() {
       }
 
       let rows: any[] = [];
+      let apiSucceeded = false;
 
-      // 1. Attempt client-side Supabase query if session active
-      if (currentUser?.id || currentUser?.email) {
+      // 1. Primary: Fetch via /api/personalization-history/ (uses service role key on server so admins see all users cleanly)
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        const token = session?.access_token;
+        const res = await fetch('/api/personalization-history/', {
+          cache: 'no-store',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && Array.isArray(json.rows)) {
+            rows = json.rows;
+            apiSucceeded = true;
+          }
+        }
+      } catch (apiErr) {
+        console.warn('API history primary fetch error:', apiErr);
+      }
+
+      // 2. Fallback: Direct client-side Supabase query if API route did not succeed
+      if (!apiSucceeded) {
         let query = supabase
           .from('verification_history')
           .select('*')
@@ -111,29 +133,8 @@ export function PersonalizationPage() {
         }
 
         const { data, error } = await query;
-        if (!error && data && data.length > 0) {
+        if (!error && Array.isArray(data)) {
           rows = data;
-        }
-      }
-
-      // 2. If client query returned empty (e.g. on localhost or RLS restriction), fetch via API endpoint
-      if (rows.length === 0) {
-        try {
-          const {
-            data: { session },
-          } = await supabase.auth.getSession();
-          const token = session?.access_token;
-          const res = await fetch('/api/personalization-history/', {
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-          });
-          if (res.ok) {
-            const json = await res.json();
-            if (json.success && Array.isArray(json.rows) && json.rows.length > 0) {
-              rows = json.rows;
-            }
-          }
-        } catch (apiErr) {
-          console.warn('API history fallback error:', apiErr);
         }
       }
 
@@ -151,7 +152,7 @@ export function PersonalizationPage() {
       console.warn('Personalization history load error:', e);
       return [];
     }
-  };
+  }, [currentUser?.id, currentUser?.email, isAdmin]);
 
   // Check status for a single tracking ID via live NIMC gateway
   const handleRowStatusCheck = async (tid: string) => {
@@ -213,10 +214,61 @@ export function PersonalizationPage() {
     }
   };
 
-  // Load history on mount
+  // Load history on mount + stream live INSERT/UPDATE/DELETE changes from Supabase Realtime + periodic history sync
   React.useEffect(() => {
     loadHistory();
-  }, [currentUser?.id]);
+
+    if (!currentUser?.id && !currentUser?.email) return;
+
+    const channel = supabase
+      .channel(`personalization-live-${currentUser.id || normalizedEmail}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'verification_history',
+        },
+        (payload: any) => {
+          if (payload?.eventType === 'DELETE' && payload?.old?.id) {
+            setHistoryRows((prev) => prev.filter((r) => r.id !== payload.old.id));
+            return;
+          }
+
+          const record = payload?.new;
+          if (!record || !record.id) return;
+          const svc = String(record.service_type || '').toLowerCase();
+          if (!svc.includes('personalization')) return;
+
+          const belongsToUser =
+            isAdmin ||
+            (currentUser?.id && record.user_id === currentUser.id) ||
+            (normalizedEmail &&
+              String(record.user_email || '').toLowerCase().trim() === normalizedEmail);
+          if (!belongsToUser) return;
+
+          setHistoryRows((prev) => {
+            const idx = prev.findIndex((r) => r.id === record.id);
+            if (idx >= 0) {
+              const next = [...prev];
+              next[idx] = { ...next[idx], ...record };
+              return next;
+            }
+            return [record, ...prev];
+          });
+        }
+      )
+      .subscribe();
+
+    const syncInterval = setInterval(() => {
+      loadHistory();
+    }, 10000);
+
+    return () => {
+      clearInterval(syncInterval);
+      supabase.removeChannel(channel);
+    };
+  }, [currentUser?.id, normalizedEmail, isAdmin, loadHistory]);
 
   const handleSubmitPersonalization = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -284,18 +336,55 @@ export function PersonalizationPage() {
   const handleDownloadCardSlip = async (type: 'PREMIUM' | 'STANDARD' | 'REGULAR') => {
     if (!statusResult) return;
     setIsDownloadingDirect(type);
-    const tracking = (checkTrackingId || statusResult.tracking_id || 'slip').replace(/[^a-zA-Z0-9]/g, '_');
-    const cData = statusResult.data || {};
-    const details = extractCitizenDetails({ ...statusResult, ...cData, tracking_id: tracking });
+    const rawTracking = (checkTrackingId || statusResult.tracking_id || '').trim().toUpperCase();
+    const tracking = (rawTracking || 'slip').replace(/[^a-zA-Z0-9]/g, '_');
+    let mergedStatusResult = statusResult;
+    let cData = mergedStatusResult.data || {};
+
+    // Ensure passport photo and download_url are present before rendering slip
+    if (rawTracking && !cData.photo && !mergedStatusResult.download_url) {
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        const token = session?.access_token;
+        const stResp = await fetch('/api/personalization-status', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ tracking_id: rawTracking }),
+        });
+        if (stResp.ok) {
+          const fresh = await stResp.json();
+          if (fresh?.data?.photo || fresh?.download_url) {
+            mergedStatusResult = fresh;
+            cData = fresh.data || {};
+            setStatusResult(fresh);
+          }
+        }
+      } catch {}
+    }
+
+    const details = extractCitizenDetails({ ...mergedStatusResult, ...cData, tracking_id: tracking });
     const surname = (details.lastName || '').trim().replace(/[^a-zA-Z0-9]/g, '_');
     const firstname = (details.firstName || '').trim().replace(/[^a-zA-Z0-9]/g, '_');
     const namePrefix = [surname, firstname].filter(Boolean).join('_') || 'Citizen';
     const fileName = `${namePrefix}_${type}_Slip_${tracking}.pdf`;
+    const rawDl = mergedStatusResult.download_url || mergedStatusResult.pdf_url || cData.download_url || null;
+    const proxiedUrl = rawDl
+      ? rawDl.startsWith('/api/download-pdf')
+        ? `${rawDl}${rawDl.includes('tracking_id=') ? '' : `&tracking_id=${encodeURIComponent(tracking)}`}&filename=${encodeURIComponent(fileName)}`
+        : `/api/download-pdf?url=${encodeURIComponent(rawDl)}&tracking_id=${encodeURIComponent(tracking)}&filename=${encodeURIComponent(fileName)}`
+      : undefined;
     try {
-      await generateClientSideSlipPdf({
-        citizen: details,
-        slipType: type,
+      await downloadSlipDirectly({
+        downloadUrl: proxiedUrl,
         fileName,
+        trackingId: tracking,
+        citizenData: { ...mergedStatusResult, ...cData, tracking_id: tracking },
+        slipType: type,
       });
     } catch (e: any) {
       console.warn('Direct slip download failed:', e);

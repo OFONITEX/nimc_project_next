@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser, getSupabaseServer, getDevAdminToken } from '@/lib/supabase/server';
 import { deductUserWallet, refundUserWallet } from '@/lib/supabase/wallet';
+import { reserveVirtualAccountForUser } from '@/lib/monnify';
 
 export async function POST(request: NextRequest) {
   try {
@@ -14,6 +15,8 @@ export async function POST(request: NextRequest) {
       const devToken = await getDevAdminToken();
       if (devToken) authHeader = devToken;
     }
+
+    const authUser = await getAuthenticatedUser(request, authHeader);
 
     // If local AGE_VERIFY_API_KEY is not explicitly set with a private custom key,
     // forward directly to the live production gateway (https://myninverify.com/api/verify)
@@ -56,6 +59,27 @@ export async function POST(request: NextRequest) {
 
         const proxyData = await proxyRes.json().catch(() => null);
         if (proxyData && proxyRes.ok) {
+          // Automatic Monnify Virtual Account Generation on NIN verification
+          if (authUser) {
+            const rawNin = String(body.nin || proxyData.data?.nin || '').replace(/\D/g, '').trim();
+            if (rawNin.length === 11) {
+              try {
+                const autoAcct = await reserveVirtualAccountForUser({
+                  userId: authUser.id,
+                  customerEmail: authUser.email,
+                  customerName: proxyData.data?.firstname
+                    ? `${proxyData.data.firstname} ${proxyData.data.surname || proxyData.data.lastname || ''}`.trim()
+                    : authUser.full_name,
+                  nin: rawNin,
+                });
+                if (autoAcct) {
+                  proxyData.virtual_account = autoAcct;
+                }
+              } catch (vaErr) {
+                console.warn('Auto virtual account generation warning (proxy):', vaErr);
+              }
+            }
+          }
           return NextResponse.json(proxyData, { status: proxyRes.status });
         }
       } catch (proxyErr) {
@@ -106,8 +130,7 @@ export async function POST(request: NextRequest) {
       defaultServiceCost = 300;
     }
 
-    // 2. Identify authenticated user
-    const authUser = await getAuthenticatedUser(request);
+    // 2. Identify authenticated user and debit wallet
     let debitedAmount = 0;
     let newBalanceAfterDebit: number | undefined;
 
@@ -300,6 +323,25 @@ export async function POST(request: NextRequest) {
     }
 
     // 5. Handle SUCCESS
+    let generatedVirtualAccount = null;
+    if (authUser) {
+      const verifiedNin = String(nin || ageData?.data?.nin || '').replace(/\D/g, '').trim();
+      if (verifiedNin.length === 11) {
+        try {
+          generatedVirtualAccount = await reserveVirtualAccountForUser({
+            userId: authUser.id,
+            customerEmail: authUser.email,
+            customerName: ageData?.data?.firstname
+              ? `${ageData.data.firstname} ${ageData.data.surname || ageData.data.lastname || ''}`.trim()
+              : authUser.full_name,
+            nin: verifiedNin,
+          });
+        } catch (vaErr) {
+          console.warn('Auto virtual account generation warning (direct):', vaErr);
+        }
+      }
+    }
+
     if (authUser && debitedAmount > 0) {
       try {
         const supabase = getSupabaseServer();
@@ -332,6 +374,7 @@ export async function POST(request: NextRequest) {
       data: ageData.data || ageData,
       amount_charged: debitedAmount,
       new_balance: newBalanceAfterDebit,
+      virtual_account: generatedVirtualAccount || undefined,
     });
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : 'Internal server error';

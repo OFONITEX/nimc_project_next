@@ -40,6 +40,8 @@ export function LoginPage() {
       } else if (data.user) {
         if (typeof window !== 'undefined') {
           localStorage.setItem('portal_last_activity_timestamp', Date.now().toString());
+          localStorage.removeItem('nin_verified_photo');
+          localStorage.removeItem('nin_verified_data');
           sessionStorage.removeItem('portal_inactivity_logout');
         }
         try {

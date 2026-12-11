@@ -9,7 +9,8 @@ import { Card } from '@/components/ui/atoms/Card';
 import { Button } from '@/components/ui/atoms/Button';
 import { Badge } from '@/components/ui/atoms/Badge';
 import { ContentWidthContainer } from '@/components/ui/molecules/ContentWidthContainer';
-import { useAppSelector } from '@/redux/hooks';
+import { useAppDispatch, useAppSelector } from '@/redux/hooks';
+import { updateDedicatedAccount } from '@/redux/slices/authSlice';
 import { formatMoney } from '@/helpers/format/formatMoney';
 import { supabase } from '@/lib/supabase/client';
 import { VerifyNinForm } from './VerifyNinForm';
@@ -22,6 +23,7 @@ export function VerifyNinPage() {
   const [historyRows, setHistoryRows] = React.useState<any[]>([]);
   const [loadingHistory, setLoadingHistory] = React.useState(false);
 
+  const dispatch = useAppDispatch();
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const [verifyIdentity, { isLoading, isError, error, reset }] = useVerifyIdentityMutation();
 
@@ -102,6 +104,20 @@ export function VerifyNinPage() {
           pdf_url: respPdf,
           download_url: respDl,
         } as NinVerificationData);
+
+        // If a new Monnify dedicated account was auto-generated, sync with Redux
+        const va = (response as any)?.virtual_account;
+        if (va?.accountNumber) {
+          dispatch(
+            updateDedicatedAccount({
+              accountNumber: va.accountNumber,
+              bankName: va.bankName,
+              accountReference: va.accountReference,
+              kycStatus: va.kycStatus || 'verified',
+            })
+          );
+        }
+
         loadHistory();
       } else {
         setErrorMessage(response.error || 'Verification query was not successful');

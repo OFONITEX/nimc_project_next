@@ -13,13 +13,17 @@ export interface MonnifyPaymentOptions {
   currency: string;
   reference: string;
   customerName: string;
+  customerFullName?: string;
   customerEmail: string;
   apiKey: string;
   contractCode: string;
   paymentDescription: string;
   isTestMode: boolean;
-  onComplete: (response: unknown) => void;
-  onClose: (data: unknown) => void;
+  paymentMethods?: string[];
+  onLoadStart?: () => void;
+  onLoadComplete?: () => void;
+  onComplete: (response: any) => void;
+  onClose: (data?: any) => void;
 }
 
 declare global {

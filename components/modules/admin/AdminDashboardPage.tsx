@@ -14,6 +14,7 @@ import {
   TrendingUp,
   CreditCard,
   FileText,
+  FileEdit,
 } from 'lucide-react';
 import { useAppSelector } from '@/redux/hooks';
 import {
@@ -30,10 +31,11 @@ import { formatMoney } from '@/helpers/format/formatMoney';
 import { UsersTable } from './UsersTable';
 import { AddAgentForm } from './AddAgentForm';
 import { AdminHistoryTable } from './AdminHistoryTable';
+import { AdminCorrectionsTab } from './AdminCorrectionsTab';
 
 export function AdminDashboardPage() {
   const currentUser = useAppSelector((state) => state.auth.currentUser);
-  const [activeTab, setActiveTab] = React.useState<'history' | 'users' | 'agent'>('history');
+  const [activeTab, setActiveTab] = React.useState<'history' | 'corrections' | 'users' | 'agent'>('history');
 
   const { data: users = [], isLoading: isUsersLoading, refetch: refetchUsers } = useGetAdminUsersQuery();
   const {
@@ -234,6 +236,16 @@ export function AdminDashboardPage() {
         </Button>
 
         <Button
+          variant={activeTab === 'corrections' ? 'default' : 'outline'}
+          size="sm"
+          onClick={() => setActiveTab('corrections')}
+          className="gap-1.5 text-xs h-8"
+        >
+          <FileEdit className="h-3.5 w-3.5" />
+          Data Corrections Queue
+        </Button>
+
+        <Button
           variant={activeTab === 'users' ? 'default' : 'outline'}
           size="sm"
           onClick={() => setActiveTab('users')}
@@ -280,6 +292,8 @@ export function AdminDashboardPage() {
           onRefresh={refetchHistory}
         />
       )}
+
+      {activeTab === 'corrections' && <AdminCorrectionsTab />}
 
       {activeTab === 'users' && (
         <div className="space-y-2.5">

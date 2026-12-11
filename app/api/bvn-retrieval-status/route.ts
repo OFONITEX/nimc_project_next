@@ -76,11 +76,15 @@ export async function POST(request: NextRequest) {
 
     const stData = upstreamData?.data || {};
     const rawStatus = String(
-      stData?.status || upstreamData?.status_text || upstreamData?.status || ''
+      stData?.status || upstreamData?.status_text || ''
     ).toLowerCase().trim();
 
+    const isGenericWrapper = (msg: string) =>
+      /^(request\s*found|status\s*retrieved|record\s*found|ok|success)$/i.test(msg.trim());
+
     const rawMessage = String(
-      stData?.reply || stData?.message || upstreamData?.message || upstreamData?.reply || ''
+      [stData?.reply, stData?.message, stData?.admin_note, upstreamData?.message, upstreamData?.reply]
+        .find((m) => typeof m === 'string' && m.trim() && !isGenericWrapper(m)) || ''
     ).trim();
 
     // Extract BVN if returned
@@ -90,25 +94,44 @@ export async function POST(request: NextRequest) {
 
     const hasBvn = retrievedBvn.length === 11;
 
-    // Determine lifecycle state
+    const isProviderRefunded =
+      stData?.refunded === true ||
+      stData?.refunded === 1 ||
+      stData?.refunded === '1' ||
+      stData?.refunded === 'true' ||
+      upstreamData?.refunded === true ||
+      upstreamData?.refunded === 1 ||
+      upstreamData?.refunded === '1' ||
+      upstreamData?.refunded === 'true';
+
+    // Determine lifecycle state (check failure/not_found before inferring completion)
+    const isExplicitlyFailed =
+      !hasBvn &&
+      (rawStatus === 'failed' ||
+        rawStatus === 'rejected' ||
+        rawStatus === 'declined' ||
+        rawStatus === 'unsuccessful' ||
+        rawStatus === 'not_found' ||
+        rawStatus === 'not found' ||
+        rawStatus === 'cancelled' ||
+        rawStatus === 'canceled' ||
+        isProviderRefunded ||
+        /failed|rejected|declined|unsuccessful|not\s*found|no\s*(bvn\s*)?record/i.test(rawMessage));
+
     const isSuccess =
       hasBvn ||
-      rawStatus === 'completed' ||
-      rawStatus === 'successful' ||
-      rawStatus === 'cleared' ||
-      (upstreamData?.status === true && hasBvn);
-
-    const isExplicitlyFailed =
-      rawStatus === 'failed' ||
-      rawStatus === 'rejected' ||
-      rawStatus === 'declined' ||
-      rawStatus === 'unsuccessful' ||
-      upstreamData?.refunded === true ||
-      /failed|rejected|declined|not\s*found|no\s*record/i.test(rawMessage);
+      (!isExplicitlyFailed &&
+        (rawStatus === 'completed' || rawStatus === 'successful' || rawStatus === 'cleared'));
 
     let finalStatus: 'processing' | 'successful' | 'failed' = 'processing';
     let replyText = submission?.reply || 'Processing BVN retrieval request with gateway.';
-    let refundDetails: { amount: number; new_balance: number; reason: string } | null = null;
+    let refundDetails: {
+      refunded: boolean;
+      already_refunded?: boolean;
+      amount: number;
+      new_balance?: number;
+      reason: string;
+    } | null = null;
 
     if (isSuccess) {
       finalStatus = 'successful';
@@ -121,46 +144,84 @@ export async function POST(request: NextRequest) {
           .update({
             status: 'successful',
             reply: replyText,
-            })
+          })
           .eq('reference', cleanRef);
       } catch (err) {
         console.warn('Could not update history to successful:', err);
       }
     } else if (isExplicitlyFailed && isGatewayConnected) {
       finalStatus = 'failed';
-      replyText = rawMessage ? `Failed: ${rawMessage}` : 'BVN retrieval could not be processed.';
+      replyText = rawMessage ? `Failed: ${rawMessage}` : 'No BVN record found for the submitted details.';
 
-      // Automatic Wallet Refund if not already refunded
-      const targetUserId = submission?.user_id || authUser.id;
-      const debitedAmount = submission?.amount_charged || 1350;
+      // Automatic Wallet Refund if submission exists and is not already refunded
+      const targetUserId = submission?.user_id;
+      const targetEmail = String(submission?.user_email || authUser.email || '').trim().toLowerCase();
+      const debitedAmount = Number(submission?.amount_charged || 0);
       const alreadyRefunded = submission?.refunded === true;
 
-      if (!alreadyRefunded && debitedAmount > 0 && targetUserId) {
-        const refundRes = await refundUserWallet(
-          targetUserId,
-          debitedAmount,
-          `Refund: Failed BVN Retrieval (${cleanRef})`
-        );
+      if (submission && !alreadyRefunded && debitedAmount > 0 && (targetEmail || targetUserId)) {
+        const paymentRef = `REFUND_BVR_${cleanRef}`;
+        let credited = false;
+        let dupRefund = false;
+        let newBal: number | undefined = undefined;
 
-        if (refundRes.success && refundRes.new_balance !== undefined) {
+        if (targetEmail) {
+          const { data: rpcRes, error: rpcErr } = await supabase.rpc('credit_wallet', {
+            p_email: targetEmail,
+            p_amount: debitedAmount,
+            p_payment_ref: paymentRef,
+            p_source: `Refund: Failed BVN Retrieval (${cleanRef})`,
+          });
+
+          if (!rpcErr && rpcRes) {
+            if (rpcRes.credited) {
+              credited = true;
+              newBal = Number(rpcRes.new_balance);
+            } else if (rpcRes.reason === 'duplicate_payment_ref') {
+              dupRefund = true;
+              newBal = Number(rpcRes.new_balance);
+            }
+          }
+        }
+
+        if (!credited && !dupRefund && targetUserId) {
+          const refundRes = await refundUserWallet(
+            targetUserId,
+            debitedAmount,
+            `Refund: Failed BVN Retrieval (${cleanRef})`,
+            targetEmail || undefined
+          );
+          if (refundRes.success && refundRes.new_balance !== undefined) {
+            credited = true;
+            newBal = refundRes.new_balance;
+          }
+        }
+
+        if (credited || dupRefund) {
           refundDetails = {
+            refunded: true,
+            ...(dupRefund ? { already_refunded: true } : {}),
             amount: debitedAmount,
-            new_balance: refundRes.new_balance,
-            reason: rawMessage || 'Failed BVN retrieval from gateway',
+            new_balance: newBal,
+            reason: rawMessage || rawStatus || 'Failed BVN retrieval from gateway',
           };
-          replyText += ' (Wallet Refunded)';
+          replyText = dupRefund
+            ? `${replyText} (₦${debitedAmount.toLocaleString()} was previously refunded to your wallet.)`
+            : `${replyText} (₦${debitedAmount.toLocaleString()} has been automatically refunded to your wallet.)`;
 
           try {
             await supabase
               .from('verification_history')
               .update({
-                status: 'failed',
+                status: 'refunded',
                 refunded: true,
+                refunded_at: new Date().toISOString(),
+                refund_reason: rawMessage || rawStatus || 'Failed BVN Retrieval',
                 reply: replyText,
-                })
+              })
               .eq('reference', cleanRef);
           } catch (err) {
-            console.warn('Could not update history to failed/refunded:', err);
+            console.warn('Could not update history to refunded:', err);
           }
         }
       }

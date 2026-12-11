@@ -3,6 +3,7 @@ import { Inter } from 'next/font/google';
 import '@/app/globals.css';
 import { Providers } from '@/app/providers';
 import { AppShell } from '@/components/layout/AppShell';
+import { WhatsAppFloatingButton } from '@/components/ui/molecules/WhatsAppFloatingButton';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -29,6 +30,9 @@ export const metadata: Metadata = {
     capable: true,
     statusBarStyle: 'default',
     title: 'myninverify',
+  },
+  other: {
+    'mobile-web-app-capable': 'yes',
   },
   icons: {
     icon: '/img/ofonitech_logo.jpg',
@@ -68,6 +72,7 @@ export default function RootLayout({
       <body className="min-h-screen bg-background text-foreground font-sans antialiased">
         <Providers>
           <AppShell>{children}</AppShell>
+          <WhatsAppFloatingButton />
         </Providers>
       </body>
     </html>

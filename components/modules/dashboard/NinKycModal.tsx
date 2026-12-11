@@ -1,21 +1,134 @@
 'use client';
 
 import * as React from 'react';
-import { ShieldCheck, X, AlertCircle, CheckCircle2, Lock, Landmark, Sparkles } from 'lucide-react';
+import Link from 'next/link';
+import { ShieldCheck, X, AlertCircle, CheckCircle2, Lock, Landmark, Sparkles, CreditCard, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/atoms/Button';
 import { Input } from '@/components/ui/atoms/Input';
+import { useAppDispatch, useAppSelector } from '@/redux/hooks';
+import { updateWalletBalance } from '@/redux/slices/authSlice';
+import { supabase } from '@/lib/supabase/client';
+import { MonnifyCheckoutModal, MonnifyTransferAccount } from '@/components/modules/fund/MonnifyCheckoutModal';
 
 interface NinKycModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: (data: { accountNumber: string; bankName: string; accountName: string }) => void;
+  onSuccess: (data: {
+    accountNumber: string;
+    bankName: string;
+    accountName: string;
+    citizenName?: string;
+    accountReference?: string;
+    photo?: string;
+  }) => void;
 }
 
 export function NinKycModal({ isOpen, onClose, onSuccess }: NinKycModalProps) {
+  const dispatch = useAppDispatch();
+  const currentUser = useAppSelector((state) => state.auth.currentUser);
   const [nin, setNin] = React.useState('');
   const [consent, setConsent] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
+  const [isFunding, setIsFunding] = React.useState(false);
+  const [fundingAmount, setFundingAmount] = React.useState(1000);
   const [error, setError] = React.useState<string | null>(null);
+  const [checkoutModalProps, setCheckoutModalProps] = React.useState<{
+    isOpen: boolean;
+    checkoutUrl?: string | null;
+    transferAccount?: MonnifyTransferAccount | null;
+    paymentReference: string;
+    amount: number;
+    customerEmail: string;
+  } | null>(null);
+
+  const handleDirectFund = async (amtToFund: number = 1000) => {
+    setIsFunding(true);
+    setError(null);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+      const token = sessionData?.session?.access_token;
+
+      const activeEmail = (currentUser?.email || sessionData?.session?.user?.email || '').trim();
+      const activeName = (currentUser?.full_name || currentUser?.firstname || sessionData?.session?.user?.user_metadata?.full_name || 'Customer').trim();
+
+      const res = await fetch('/api/monnify-initialize', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          amount: amtToFund,
+          customerEmail: activeEmail,
+          customerName: activeName,
+          redirectPath: '/dashboard',
+          mode: 'sdk',
+        }),
+      });
+
+      const json = await res.json().catch(() => ({}));
+
+      if (json?.success && (json?.checkoutUrl || json?.transferAccount)) {
+        setIsFunding(false);
+        setCheckoutModalProps({
+          isOpen: true,
+          checkoutUrl: json.checkoutUrl,
+          transferAccount: json.transferAccount,
+          paymentReference: json.transactionReference || json.paymentReference,
+          amount: amtToFund,
+          customerEmail: activeEmail,
+        });
+        return;
+      }
+
+      setError(json?.error || 'Failed to initialize Monnify checkout session. Please try again.');
+    } catch (err: any) {
+      console.warn('Direct funding session notice:', err);
+      setError(err?.message || 'Network error initializing payment gateway.');
+    } finally {
+      setIsFunding(false);
+    }
+  };
+
+  // Normal role-based NIN verification pricing (Admin: ₦100, Agent: ₦150, Operator: ₦200)
+  const normalizedEmail = (currentUser?.email || '').toLowerCase().trim();
+  const isAdmin = normalizedEmail === 'brinoekanem@gmail.com' || currentUser?.role === 'admin';
+  const isAgent = !isAdmin && currentUser?.role === 'agent';
+  const verificationFee = isAdmin ? 100 : isAgent ? 150 : 200;
+  const walletBalance = Number(currentUser?.wallet_balance || 0);
+  const hasSufficientBalance = walletBalance >= verificationFee;
+
+  // Whenever modal opens, refresh real-time wallet balance from Supabase
+  // ensuring instant accurate display if the user recently funded
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const uid = currentUser?.id;
+    const uEmail = currentUser?.email;
+    if (!uid && !uEmail) return;
+    if (uid === '00000000-0000-0000-0000-000000000001' || uid === 'dev-local-user-id') {
+      return;
+    }
+
+    (async () => {
+      try {
+        let query = supabase.from('users').select('wallet_balance');
+        if (uid) {
+          query = query.eq('id', uid);
+        } else if (uEmail) {
+          query = query.ilike('email', uEmail);
+        }
+        const { data } = await query.maybeSingle();
+        if (data && data.wallet_balance !== undefined && data.wallet_balance !== null) {
+          const fresh = Number(data.wallet_balance);
+          if (!isNaN(fresh)) {
+            dispatch(updateWalletBalance(fresh));
+          }
+        }
+      } catch (e) {
+        console.warn('Could not refresh wallet balance on modal open:', e);
+      }
+    })();
+  }, [isOpen, currentUser?.id, currentUser?.email, dispatch]);
 
   if (!isOpen) return null;
 
@@ -35,15 +148,31 @@ export function NinKycModal({ isOpen, onClose, onSuccess }: NinKycModalProps) {
       setError('You must accept the identity verification consent to proceed.');
       return;
     }
+    if (!hasSufficientBalance) {
+      setError(`Insufficient wallet balance. You need ₦${verificationFee.toLocaleString()} to verify.`);
+      return;
+    }
 
     setLoading(true);
     setError(null);
 
     try {
-      const res = await fetch('/api/monnify-reserve-account', {
+      const { data: sessionData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+      const token = sessionData?.session?.access_token;
+
+      const res = await fetch('/api/monnify-reserve-account/', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nin }),
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          nin,
+          userId: currentUser?.id,
+          customerEmail: currentUser?.email,
+          customerName: currentUser?.full_name || currentUser?.firstname,
+          walletBalance: currentUser?.wallet_balance,
+        }),
       });
 
       const json = await res.json();
@@ -51,7 +180,27 @@ export function NinKycModal({ isOpen, onClose, onSuccess }: NinKycModalProps) {
         throw new Error(json.error || 'Failed to activate dedicated virtual account.');
       }
 
-      onSuccess(json.data);
+      if (json.new_balance !== undefined) {
+        dispatch(updateWalletBalance(json.new_balance));
+      }
+
+      const verifiedPhoto = json.data?.photo || currentUser?.nin_photo || currentUser?.photo || undefined;
+      const verifiedPayload = {
+        ...json.data,
+        nin,
+        kycStatus: 'verified',
+        userId: currentUser?.id,
+        email: currentUser?.email,
+        photo: verifiedPhoto,
+      };
+
+      if (typeof window !== 'undefined' && currentUser?.id) {
+        localStorage.removeItem('nin_verified_photo');
+        localStorage.removeItem('nin_verified_data');
+        localStorage.setItem(`nin_verified_data_${currentUser.id}`, JSON.stringify(verifiedPayload));
+      }
+
+      onSuccess(verifiedPayload);
       onClose();
     } catch (err: any) {
       setError(err.message || 'Verification failed. Please try again.');
@@ -129,6 +278,68 @@ export function NinKycModal({ isOpen, onClose, onSuccess }: NinKycModalProps) {
             </p>
           </div>
 
+          {/* Verification Fee & Wallet Balance */}
+          <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200/90 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-gray-500 font-medium">Verification Fee:</span>
+              <span className="font-bold text-gray-900">₦{verificationFee.toLocaleString()}</span>
+            </div>
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-gray-500 font-medium">Your Wallet Balance:</span>
+              <span className={`font-bold ${hasSufficientBalance ? 'text-emerald-700' : 'text-red-600'}`}>
+                ₦{walletBalance.toLocaleString()}
+              </span>
+            </div>
+            {!hasSufficientBalance && (
+              <div className="pt-2 border-t border-gray-200 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-red-600 font-semibold">
+                    Insufficient balance. Please fund wallet.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleDirectFund(fundingAmount)}
+                    disabled={isFunding || loading}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-amber-400 hover:bg-amber-300 text-gray-950 transition-all shadow-xs active:scale-95 cursor-pointer disabled:opacity-50"
+                  >
+                    {isFunding ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-950" />
+                        <span>Connecting to Monnify...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CreditCard className="h-3.5 w-3.5 text-gray-950" />
+                        <span>Fund ₦{fundingAmount.toLocaleString()} &rarr;</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                {/* Fast Preset Chips */}
+                <div className="flex items-center gap-1.5 pt-0.5">
+                  <span className="text-[10px] text-gray-400 font-medium">Quick top-up:</span>
+                  {[100, 500, 1000, 2000].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => {
+                        setFundingAmount(amt);
+                        handleDirectFund(amt);
+                      }}
+                      disabled={isFunding || loading}
+                      className={`text-[10px] px-2 py-0.5 rounded-md font-bold transition-all cursor-pointer ${fundingAmount === amt
+                        ? 'bg-emerald-700 text-white shadow-xs'
+                        : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
+                        }`}
+                    >
+                      ₦{amt.toLocaleString()}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Consent Checkbox */}
           <label className="flex items-start gap-2.5 cursor-pointer text-xs text-gray-700 select-none">
             <input
@@ -139,7 +350,7 @@ export function NinKycModal({ isOpen, onClose, onSuccess }: NinKycModalProps) {
               className="mt-0.5 h-4 w-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
             />
             <span>
-              I authorize OFONITECH SOLUTIONZ to verify my NIN for dedicated virtual bank account reservation.
+              I authorize OFONITECH SOLUTIONZ to debit ₦{verificationFee.toLocaleString()} and verify my NIN to activate my dedicated bank account.
             </span>
           </label>
 
@@ -163,14 +374,59 @@ export function NinKycModal({ isOpen, onClose, onSuccess }: NinKycModalProps) {
             </Button>
             <Button
               type="submit"
-              disabled={loading || nin.length !== 11 || !consent}
+              disabled={loading || nin.length !== 11 || !consent || !hasSufficientBalance}
               className="w-2/3 bg-[#008751] hover:bg-[#007043] text-white font-bold"
             >
-              {loading ? 'Activating...' : 'Generate Account'}
+              {loading
+                ? 'Verifying & Activating...'
+                : !hasSufficientBalance
+                  ? `Insufficient Balance (₦${walletBalance.toLocaleString()})`
+                  : `Pay ₦${verificationFee.toLocaleString()} & Activate`}
             </Button>
           </div>
         </form>
       </div>
+
+      {/* Embedded Live Monnify Checkout Window (Image 3) */}
+      {checkoutModalProps && (
+        <MonnifyCheckoutModal
+          isOpen={checkoutModalProps.isOpen}
+          onClose={() => setCheckoutModalProps(null)}
+          checkoutUrl={checkoutModalProps.checkoutUrl}
+          transferAccount={checkoutModalProps.transferAccount}
+          paymentReference={checkoutModalProps.paymentReference}
+          amount={checkoutModalProps.amount}
+          customerEmail={checkoutModalProps.customerEmail}
+          onPaymentSuccess={(amountPaid, newBal) => {
+            if (newBal !== undefined && newBal !== null) {
+              dispatch(updateWalletBalance(newBal));
+            } else if (
+              currentUser?.id === '00000000-0000-0000-0000-000000000001' ||
+              currentUser?.id === 'dev-local-user-id'
+            ) {
+              dispatch(updateWalletBalance(Number(currentUser?.wallet_balance || 0) + Number(amountPaid || 0)));
+            }
+            // Fetch fresh balance from Supabase for real accounts
+            const uEmail = currentUser?.email || checkoutModalProps.customerEmail;
+            if (
+              uEmail &&
+              currentUser?.id !== '00000000-0000-0000-0000-000000000001' &&
+              currentUser?.id !== 'dev-local-user-id'
+            ) {
+              supabase
+                .from('users')
+                .select('wallet_balance')
+                .ilike('email', uEmail)
+                .maybeSingle()
+                .then(({ data }) => {
+                  if (data && data.wallet_balance !== undefined) {
+                    dispatch(updateWalletBalance(Number(data.wallet_balance)));
+                  }
+                });
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

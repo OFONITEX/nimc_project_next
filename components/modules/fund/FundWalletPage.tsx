@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { Wallet, ShieldCheck, CreditCard, Send, CheckCircle2, AlertCircle, Clock, ArrowRight } from 'lucide-react';
+import { Wallet, ShieldCheck, CreditCard, Send, CheckCircle2, AlertCircle, Clock, ArrowRight, Copy, Check } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '@/redux/hooks';
 import { updateWalletBalance } from '@/redux/slices/authSlice';
 import { Card } from '@/components/ui/atoms/Card';
@@ -12,13 +12,39 @@ import { ContentWidthContainer } from '@/components/ui/molecules/ContentWidthCon
 import { formatMoney } from '@/helpers/format/formatMoney';
 import { supabase } from '@/lib/supabase/client';
 import { DedicatedAccountCard } from '@/components/modules/dashboard/DedicatedAccountCard';
+import { MonnifyCheckoutModal, MonnifyTransferAccount } from '@/components/modules/fund/MonnifyCheckoutModal';
+
+interface TransferAccountData {
+  accountNumber: string;
+  accountName: string;
+  bankName: string;
+  bankCode?: string;
+  amount: number;
+  totalPayable?: number;
+  fee?: number;
+  paymentReference: string;
+  transactionReference: string;
+  customerEmail: string;
+  expiresOn?: string;
+}
 
 export function FundWalletPage() {
   const dispatch = useAppDispatch();
   const [depositAmount, setDepositAmount] = React.useState<number>(0);
   const [customAmount, setCustomAmount] = React.useState<string>('');
   const [isDepositing, setIsDepositing] = React.useState(false);
+  const [isGeneratingAccount, setIsGeneratingAccount] = React.useState(false);
+  const [transferAccount, setTransferAccount] = React.useState<TransferAccountData | null>(null);
+  const [copiedTransfer, setCopiedTransfer] = React.useState(false);
   const [depositMsg, setDepositMsg] = React.useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
+  const [checkoutModalProps, setCheckoutModalProps] = React.useState<{
+    isOpen: boolean;
+    checkoutUrl?: string | null;
+    transferAccount?: MonnifyTransferAccount | null;
+    paymentReference: string;
+    amount: number;
+    customerEmail: string;
+  } | null>(null);
 
   // P2P state
   const [recipientEmail, setRecipientEmail] = React.useState('');
@@ -102,7 +128,112 @@ export function FundWalletPage() {
       verifyAndCreditPayment(ref, amt, em);
       window.history.replaceState({}, document.title, window.location.pathname);
     }
+    const autoPay = params.get('auto') === '1';
+    const paramAmt = parseInt(params.get('amount') || '0', 10);
+    if (autoPay && paramAmt >= 100) {
+      setDepositAmount(paramAmt);
+      setCustomAmount(paramAmt.toString());
+
+      // Clean query parameter to prevent repeated auto-triggering on page refresh
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete('auto');
+      window.history.replaceState({}, document.title, cleanUrl.toString());
+
+      const timer = setTimeout(async () => {
+        const { data: { session: currentSession } } = await supabase.auth.getSession();
+        if (currentSession || currentUser?.email || em) {
+          handleGenerateTransferAccount(paramAmt);
+        }
+      }, 600);
+      return () => clearTimeout(timer);
+    }
   }, [currentUser?.email, verifyAndCreditPayment]);
+
+  const copyTransferAccount = () => {
+    if (!transferAccount?.accountNumber) return;
+    navigator.clipboard.writeText(transferAccount.accountNumber);
+    setCopiedTransfer(true);
+    setTimeout(() => setCopiedTransfer(false), 2000);
+  };
+
+  const handleGenerateTransferAccount = async (overrideAmount?: number) => {
+    const amt = overrideAmount || depositAmount;
+    setDepositMsg(null);
+    if (!amt || amt < 100) {
+      setDepositMsg({ type: 'error', text: 'Minimum funding amount is ₦100.' });
+      return;
+    }
+
+    setIsGeneratingAccount(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token;
+      const initHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (token) {
+        initHeaders['Authorization'] = `Bearer ${token}`;
+      }
+
+      const urlEmail = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('email') || '' : '';
+      const activeEmail = (currentUser?.email || session?.user?.email || urlEmail || '').trim();
+      const activeName = (currentUser?.full_name || session?.user?.user_metadata?.full_name || 'Customer').trim();
+
+      if (!activeEmail) {
+        setIsGeneratingAccount(false);
+        setDepositMsg({
+          type: 'error',
+          text: 'Please log in to your account before proceeding with wallet funding.',
+        });
+        return;
+      }
+
+      const res = await fetch('/api/monnify-transfer-account', {
+        method: 'POST',
+        headers: initHeaders,
+        body: JSON.stringify({
+          amount: amt,
+          customerEmail: activeEmail,
+          customerName: activeName,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to generate transfer account.');
+      }
+
+      setTransferAccount(data);
+      setDepositMsg({
+        type: 'success',
+        text: `Bank transfer account generated! Transfer exactly ₦${Number(data.amount).toLocaleString()} to the Moniepoint account below.`,
+      });
+
+      // Background listener for incoming credit
+      let checkInterval: any = null;
+      let isChecking = false;
+      checkInterval = setInterval(async () => {
+        if (isChecking) return;
+        isChecking = true;
+        try {
+          const checkUrl = `/api/monnify-verify?paymentReference=${encodeURIComponent(data.paymentReference)}&email=${encodeURIComponent(activeEmail)}&amount=${data.amount}`;
+          const checkRes = await fetch(checkUrl, { signal: AbortSignal.timeout(4000) });
+          const checkData = await checkRes.json();
+          if (checkData.success && (checkData.walletCredited || checkData.paymentStatus === 'PAID')) {
+            clearInterval(checkInterval);
+            await verifyAndCreditPayment(data.paymentReference, data.amount, activeEmail);
+          }
+        } catch {}
+        finally {
+          isChecking = false;
+        }
+      }, 5000);
+    } catch (err: any) {
+      setDepositMsg({ type: 'error', text: err.message || 'Could not generate transfer account.' });
+    } finally {
+      setIsGeneratingAccount(false);
+    }
+  };
 
   const handlePresetClick = (amount: number) => {
     setDepositAmount(amount);
@@ -134,8 +265,18 @@ export function FundWalletPage() {
         initHeaders['Authorization'] = `Bearer ${token}`;
       }
 
-      const activeEmail = currentUser?.email || session?.user?.email || '';
-      const activeName = currentUser?.full_name || session?.user?.user_metadata?.full_name || 'Customer';
+      const urlEmail = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('email') || '' : '';
+      const activeEmail = (currentUser?.email || session?.user?.email || urlEmail || '').trim();
+      const activeName = (currentUser?.full_name || session?.user?.user_metadata?.full_name || 'Customer').trim();
+
+      if (!activeEmail) {
+        setIsDepositing(false);
+        setDepositMsg({
+          type: 'error',
+          text: 'Please log in to your account before proceeding with wallet funding.',
+        });
+        return;
+      }
 
       const initRes = await fetch('/api/monnify-initialize', {
         method: 'POST',
@@ -145,6 +286,7 @@ export function FundWalletPage() {
           customerEmail: activeEmail,
           customerName: activeName,
           redirectPath: '/fund',
+          mode: 'sdk',
         }),
       });
 
@@ -163,70 +305,17 @@ export function FundWalletPage() {
       }
 
       const txRef = initData.transactionReference || initData.paymentReference;
-      const apiKey = initData.apiKey;
-      const contractCode = initData.contractCode;
-      const checkoutUrl = initData.checkoutUrl;
+      setIsDepositing(false);
 
-      // 1. Direct Hosted Checkout Redirect (Foolproof on mobile & desktop, no iframe hangs)
-      if (checkoutUrl && typeof checkoutUrl === 'string' && checkoutUrl.startsWith('http')) {
-        setDepositMsg({
-          type: 'warning',
-          text: 'Redirecting to Monnify secure payment checkout...',
-        });
-        window.location.href = checkoutUrl;
-      } else if (window.MonnifySDK && apiKey && contractCode) {
-        let pollTimer: any = null;
-        const stopPolling = () => {
-          if (pollTimer) {
-            clearInterval(pollTimer);
-            pollTimer = null;
-          }
-        };
-
-        // Start background poll every 3 seconds while popup modal is open
-        pollTimer = setInterval(async () => {
-          try {
-            const checkUrl = `/api/monnify-verify?paymentReference=${encodeURIComponent(txRef)}&email=${encodeURIComponent(activeEmail)}&amount=${depositAmount}`;
-            const checkRes = await fetch(checkUrl);
-            const checkData = await checkRes.json();
-            if (checkData.success && (checkData.walletCredited || checkData.paymentStatus === 'PAID')) {
-              stopPolling();
-              try {
-                const closeBtn = document.querySelector('.monnify-close, [data-monnify-close], button[aria-label="Close"]') as HTMLElement;
-                if (closeBtn) closeBtn.click();
-              } catch {}
-              await verifyAndCreditPayment(txRef, depositAmount, activeEmail);
-            }
-          } catch {}
-        }, 3000);
-
-        window.MonnifySDK.initialize({
-          amount: depositAmount,
-          currency: 'NGN',
-          reference: txRef,
-          customerName: activeName,
-          customerEmail: activeEmail,
-          apiKey: apiKey,
-          contractCode: contractCode,
-          paymentDescription: 'Wallet Deposit on myninverify.com',
-          isTestMode: !!initData.isTestMode,
-          onComplete: async function (response: any) {
-            stopPolling();
-            await verifyAndCreditPayment(txRef, depositAmount, activeEmail);
-          },
-          onClose: async function () {
-            stopPolling();
-            // In case user paid via bank transfer and closed the popup, verify immediately
-            await verifyAndCreditPayment(txRef, depositAmount, activeEmail);
-          },
-        });
-      } else {
-        setIsDepositing(false);
-        setDepositMsg({
-          type: 'error',
-          text: 'Payment Gateway is initializing. Please wait a few seconds and try again.',
-        });
-      }
+      // Launch full Monnify Checkout Window directly over the screen (Image 3)
+      setCheckoutModalProps({
+        isOpen: true,
+        checkoutUrl: initData.checkoutUrl,
+        transferAccount: initData.transferAccount,
+        paymentReference: txRef,
+        amount: depositAmount,
+        customerEmail: activeEmail,
+      });
     } catch (err: any) {
       setIsDepositing(false);
       setDepositMsg({ type: 'error', text: err.message || 'Payment initiation failed.' });
@@ -398,14 +487,107 @@ export function FundWalletPage() {
             </div>
           )}
 
-          <Button
-            type="button"
-            onClick={handleMonnifyDeposit}
-            isLoading={isDepositing}
-            className="w-full h-11 font-bold text-sm bg-[#0066cc] hover:bg-[#004c99] text-white shadow-xs"
-          >
-            Pay with Monnify
-          </Button>
+          {/* ── Generated Bank Transfer Account Card ── */}
+          {transferAccount ? (
+            <div className="rounded-2xl border-2 border-emerald-500/30 bg-emerald-50/60 p-4 sm:p-5 space-y-3.5 shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-black text-emerald-950 uppercase tracking-wider flex items-center gap-1.5">
+                  <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  Direct Deposit Account
+                </span>
+                <span className="text-[11px] font-bold text-emerald-800 bg-emerald-100/90 border border-emerald-300 px-2.5 py-0.5 rounded-full">
+                  Valid for 40 mins
+                </span>
+              </div>
+
+              <div className="bg-white rounded-xl p-3.5 border border-emerald-200/80 shadow-xs space-y-2.5">
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-muted-foreground font-semibold">Bank Name:</span>
+                  <span className="font-black text-foreground uppercase tracking-wide">{transferAccount.bankName}</span>
+                </div>
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-muted-foreground font-semibold">Account Name:</span>
+                  <span className="font-bold text-foreground truncate max-w-[200px]">{transferAccount.accountName}</span>
+                </div>
+                <div className="flex justify-between items-center pt-2 border-t border-border/60">
+                  <span className="text-xs text-muted-foreground font-semibold">Account Number:</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-black text-lg text-emerald-700 tracking-wider">
+                      {transferAccount.accountNumber}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={copyTransferAccount}
+                      className="px-2.5 py-1 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-all shadow-xs flex items-center gap-1 active:scale-95 cursor-pointer"
+                    >
+                      {copiedTransfer ? (
+                        <>
+                          <Check className="h-3 w-3" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+                <div className="flex justify-between items-center text-xs pt-2 border-t border-border/60">
+                  <span className="text-muted-foreground font-semibold">Exact Amount to Pay:</span>
+                  <span className="font-black text-foreground text-sm">₦{Number(transferAccount.amount).toLocaleString()}</span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 text-xs text-emerald-800 font-medium">
+                <Clock className="w-4 h-4 shrink-0 text-emerald-600 animate-pulse" />
+                <span>Make a transfer from your bank app. Your wallet will credit automatically once received.</span>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                <Button
+                  type="button"
+                  onClick={() => verifyAndCreditPayment(transferAccount.paymentReference, transferAccount.amount, transferAccount.customerEmail)}
+                  isLoading={isDepositing}
+                  className="flex-1 h-10 font-bold text-xs bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
+                >
+                  I Have Sent the Money
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setTransferAccount(null)}
+                  className="h-10 text-xs font-bold"
+                >
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <Button
+                type="button"
+                onClick={handleMonnifyDeposit}
+                isLoading={isDepositing}
+                className="w-full h-11 font-bold text-sm bg-[#0066cc] hover:bg-[#004c99] text-white shadow-xs flex items-center justify-center gap-2"
+              >
+                <CreditCard className="h-4 w-4" />
+                <span>Pay with Monnify (Transfer &amp; Card)</span>
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => handleGenerateTransferAccount()}
+                isLoading={isGeneratingAccount}
+                className="w-full h-10 font-bold text-xs text-emerald-700 hover:text-emerald-800 border-emerald-300 hover:bg-emerald-50 flex items-center justify-center gap-1.5"
+              >
+                <Wallet className="h-3.5 w-3.5" />
+                <span>Or Display Account Number Directly on Page</span>
+              </Button>
+            </div>
+          )}
 
           {/* Security Badges */}
           <div className="grid grid-cols-2 gap-3 pt-2 border-t border-border text-center">
@@ -560,6 +742,29 @@ export function FundWalletPage() {
           )}
         </div>
       </div>
+
+      {/* Monnify Live Checkout Modal Overlay (Image 3) */}
+      {checkoutModalProps && (
+        <MonnifyCheckoutModal
+          isOpen={checkoutModalProps.isOpen}
+          onClose={() => setCheckoutModalProps(null)}
+          checkoutUrl={checkoutModalProps.checkoutUrl}
+          transferAccount={checkoutModalProps.transferAccount}
+          paymentReference={checkoutModalProps.paymentReference}
+          amount={checkoutModalProps.amount}
+          customerEmail={checkoutModalProps.customerEmail}
+          onPaymentSuccess={(amountPaid, newBal) => {
+            if (newBal !== undefined && newBal !== null) {
+              dispatch(updateWalletBalance(newBal));
+            }
+            loadDeposits();
+            setDepositMsg({
+              type: 'success',
+              text: `Payment Successful! ₦${Number(amountPaid).toLocaleString()} has been credited to your wallet.`,
+            });
+          }}
+        />
+      )}
     </ContentWidthContainer>
   );
 }

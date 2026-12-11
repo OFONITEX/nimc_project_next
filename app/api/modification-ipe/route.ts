@@ -2,6 +2,23 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser, getSupabaseServer } from '@/lib/supabase/server';
 import { deductUserWallet } from '@/lib/supabase/wallet';
 
+const MODIFICATION_TYPE_MAP: Array<[RegExp, string]> = [
+  [/^(dob|date[\s_-]*of[\s_-]*birth)$/i, 'Date of Birth'],
+  [/birth/i, 'Date of Birth'],
+  [/name/i, 'Name'],
+  [/address/i, 'Address'],
+  [/phone|mobile|number/i, 'Phone'],
+];
+
+function normalizeModificationType(rawType: unknown): string | null {
+  const str = String(rawType ?? '').trim();
+  if (!str) return 'Date of Birth';
+  for (const [pattern, canonical] of MODIFICATION_TYPE_MAP) {
+    if (pattern.test(str)) return canonical;
+  }
+  return null;
+}
+
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json().catch(() => ({}));
@@ -22,7 +39,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const cleanType = String(type || 'Date of Birth').trim();
+    const cleanType = normalizeModificationType(type);
+    if (!cleanType) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Modification type must be Name, Address, Date of Birth or Phone.',
+        },
+        { status: 400 }
+      );
+    }
 
     // 1. Authenticate user
     const authUser = await getAuthenticatedUser(request);
@@ -65,6 +91,7 @@ export async function POST(request: NextRequest) {
     const targetEndpoint = 'https://ageverify.com.ng/api/v1/modification_ipe.php';
 
     let upstreamResJson: any = null;
+    let upstreamOk = false;
     let rawText = '';
     try {
       const resp = await fetch(targetEndpoint, {
@@ -81,6 +108,7 @@ export async function POST(request: NextRequest) {
         }),
       });
 
+      upstreamOk = resp.ok;
       rawText = await resp.text();
       try {
         upstreamResJson = JSON.parse(rawText);
@@ -98,13 +126,14 @@ export async function POST(request: NextRequest) {
     }
 
     const isSuccessful =
-      upstreamResJson?.status === true ||
-      upstreamResJson?.status === 'true' ||
-      upstreamResJson?.status === 'success' ||
-      upstreamResJson?.success === true;
+      upstreamOk &&
+      (upstreamResJson?.status === true ||
+        upstreamResJson?.status === 'true' ||
+        upstreamResJson?.status === 'success' ||
+        upstreamResJson?.success === true);
 
-    // If upstream explicitly rejects request (e.g. invalid tracking or bad format)
-    if (!isSuccessful && upstreamResJson) {
+    // If upstream explicitly rejects request or returns non-JSON error
+    if (!isSuccessful) {
       const errorMsg =
         upstreamResJson?.message ||
         upstreamResJson?.error ||
@@ -137,7 +166,9 @@ export async function POST(request: NextRequest) {
     const reference =
       pData?.reference ||
       upstreamResJson?.reference ||
-      `MODIPE-${Date.now().toString(36).toUpperCase()}`;
+      (pData?.request_id
+        ? `MODIPE-${pData.request_id}`
+        : `MODIPE-${Date.now().toString(36).toUpperCase()}`);
     const statusVal = pData?.status || upstreamResJson?.status_text || 'Pending';
     const messageVal =
       upstreamResJson?.message ||
@@ -148,13 +179,12 @@ export async function POST(request: NextRequest) {
         user_id: authUser.id,
         user_email: authUser.email,
         service_type: 'modification_ipe',
-        verification_type: 'modification_ipe',
         query_value: cleanId,
         reference: reference,
         amount_charged: cost,
+        success: true,
         status: String(statusVal).toLowerCase(),
         reply: `${messageVal} [Type: ${cleanType}] Ref: ${reference}`,
-        category: cleanType,
         refunded: false,
         created_at: new Date().toISOString(),
       });

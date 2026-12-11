@@ -1,257 +1,253 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAuthenticatedUser, getSupabaseServer } from '@/lib/supabase/server';
-import { refundUserWallet } from '@/lib/supabase/wallet';
+import { getAuthenticatedUser, getDevAdminToken, getSupabaseServer } from '@/lib/supabase/server';
+import { refundUserWallet, resolveOrProvisionUserRecord } from '@/lib/supabase/wallet';
+import {
+  CanonicalIpeStatus,
+  defaultReplyForIpeStatus,
+  formatIpeReplyText,
+  isNoiseIpeReply,
+  mapIpeProviderStatus,
+  normalizeTidForMatch,
+  queryIpeProviderStatus,
+  tidsMatch,
+} from '@/lib/ipeReport';
+
+function extractNinFromMatch(matched: any, replyText: string): string | null {
+  if (matched?.nin && /^\d{11}$/.test(String(matched.nin).trim())) {
+    return String(matched.nin).trim();
+  }
+  const rawAdmin = String(matched?.admin_reply || matched?.reply || '');
+  if (rawAdmin.includes('=')) {
+    const right = rawAdmin.split('=').slice(1).join('=').trim();
+    if (/^\d{11}$/.test(right)) return right;
+  }
+  const m = replyText.match(/\b(\d{11})\b/);
+  return m ? m[1] : null;
+}
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { tracking_id, reference, batch_id } = body;
-
-    const cleanId = String(tracking_id || '')
-      .replace(/[^A-Za-z0-9]/g, '')
-      .trim()
-      .toUpperCase();
-
-    if (!cleanId) {
-      return NextResponse.json(
-        { success: false, error: 'Tracking ID is required.' },
-        { status: 400 }
-      );
+    let authUser = await getAuthenticatedUser(request);
+    if (!authUser && process.env.NODE_ENV === 'development') {
+      const devToken = await getDevAdminToken();
+      if (devToken) {
+        authUser = await getAuthenticatedUser(request, devToken);
+      }
+      if (!authUser) {
+        const freshToken = await getDevAdminToken(true);
+        if (freshToken) {
+          authUser = await getAuthenticatedUser(request, freshToken);
+        }
+      }
     }
 
-    // 1. Authenticate user
-    const authUser = await getAuthenticatedUser(request);
     if (!authUser) {
       return NextResponse.json(
-        { success: false, error: 'Unauthorized. Please sign in.' },
+        { success: false, error: 'Unauthorized: Session expired.' },
         { status: 401 }
       );
     }
 
+    const body = await request.json().catch(() => ({}));
+    const cleanId = normalizeTidForMatch(
+      body.tracking_id || body.trackingId || body.reference || ''
+    );
+    const reqRef = String(body.batch_id || body.reference || '').trim();
+
+    if (!cleanId || cleanId.length < 5) {
+      return NextResponse.json(
+        { success: false, error: 'Valid tracking_id is required' },
+        { status: 400 }
+      );
+    }
+
+    const apiKey = process.env.AGE_VERIFY_API_KEY;
+    if (!apiKey || apiKey.startsWith('YOUR_')) {
+      return NextResponse.json(
+        { success: false, error: 'AGE_VERIFY_API_KEY not configured.' },
+        { status: 500 }
+      );
+    }
+
+    const userRow = await resolveOrProvisionUserRecord(authUser.id, authUser.email, authUser);
+    const normalizedEmail = String(authUser.email || '').toLowerCase().trim();
+    const isAdmin =
+      normalizedEmail === 'brinoekanem@gmail.com' ||
+      String(userRow?.role || authUser.role || '').toLowerCase() === 'admin';
+
     const supabase = getSupabaseServer();
 
-    // 2. Query verification_history to find the original IPE submission
-    const { data: historyItems } = await supabase
+    // Locate the matching submission row (scoped to caller unless admin)
+    const idCandidates = [cleanId];
+    if (cleanId.includes('O')) idCandidates.push(cleanId.replace(/O/g, '0'));
+    if (cleanId.includes('0')) idCandidates.push(cleanId.replace(/0/g, 'O'));
+    const uniqueIds = Array.from(new Set(idCandidates));
+
+    let histQuery = supabase
       .from('verification_history')
       .select('*')
-      .eq('query_value', cleanId)
       .ilike('service_type', '%ipe%')
+      .not('service_type', 'ilike', '%modification%')
+      .in('query_value', uniqueIds)
       .order('created_at', { ascending: false })
-      .limit(1);
+      .limit(20);
 
-    const submission = historyItems && historyItems.length > 0 ? historyItems[0] : null;
-    const storedBatchId = (batch_id || reference || submission?.reference || '').trim();
-
-    // 3. Query external NIMC / AgeVerify Gateway source
-    const ageApiKey = process.env.AGE_VERIFY_API_KEY || 'av_live_68735df178f2441999252efebf0fdfcf';
-    let gatewayData: any = null;
-
-    const isSpecialSubmission =
-      submission?.service_type === 'ipe_special' ||
-      /hit|abis|block|special/i.test(String(submission?.category || submission?.reply || ''));
-
-    try {
-      // 1. Check Special IPE status endpoint
-      const batchQuery = storedBatchId && !storedBatchId.startsWith('IPE-') ? `&batch_id=${encodeURIComponent(storedBatchId)}` : '';
-      const specialUrl = `https://ageverify.com.ng/api/v1/ipe_special_status.php?api_key=${encodeURIComponent(ageApiKey)}${batchQuery}&tracking_ids=${encodeURIComponent(cleanId)}`;
-      let res = await fetch(specialUrl, {
-        headers: { 'x-api-key': ageApiKey, Authorization: `Bearer ${ageApiKey}` },
-      });
-      if (res.ok) {
-        const text = await res.text();
-        try {
-          const parsed = JSON.parse(text);
-          if (parsed && (parsed.status || parsed.data)) {
-            gatewayData = parsed;
-          }
-        } catch {}
+    if (!isAdmin) {
+      const targetUid = userRow?.id || authUser.id;
+      if (targetUid && normalizedEmail) {
+        histQuery = histQuery.or(`user_id.eq.${targetUid},user_email.ilike.${normalizedEmail}`);
+      } else if (targetUid) {
+        histQuery = histQuery.eq('user_id', targetUid);
+      } else if (normalizedEmail) {
+        histQuery = histQuery.ilike('user_email', normalizedEmail);
       }
-
-      // Fallback: Special IPE without batch_id if first query returned no requests
-      if (!gatewayData?.data?.requests?.length && !gatewayData?.requests?.length) {
-        const specialFallbackUrl = `https://ageverify.com.ng/api/v1/ipe_special_status.php?api_key=${encodeURIComponent(ageApiKey)}&tracking_ids=${encodeURIComponent(cleanId)}`;
-        const resFb = await fetch(specialFallbackUrl, {
-          headers: { 'x-api-key': ageApiKey, Authorization: `Bearer ${ageApiKey}` },
-        });
-        if (resFb.ok) {
-          const textFb = await resFb.text();
-          try {
-            const parsedFb = JSON.parse(textFb);
-            if (parsedFb?.data?.requests?.length || parsedFb?.requests?.length) {
-              gatewayData = parsedFb;
-            }
-          } catch {}
-        }
-      }
-
-      // 2. If not found in Special IPE endpoint, query Standard IPE clearance status endpoint
-      const hasSpecialMatch =
-        gatewayData?.data?.requests?.some((r: any) => String(r.tracking_id || '').toUpperCase() === cleanId) ||
-        gatewayData?.requests?.some((r: any) => String(r.tracking_id || '').toUpperCase() === cleanId);
-
-      if (!hasSpecialMatch) {
-        const clearanceRes = await fetch('https://ageverify.com.ng/api/v1/ipe_clearance_status.php', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-api-key': ageApiKey, Authorization: `Bearer ${ageApiKey}` },
-          body: JSON.stringify({
-            api_key: ageApiKey,
-            tracking_id: cleanId,
-            batch_id: storedBatchId || cleanId,
-          }),
-        });
-        if (clearanceRes.ok) {
-          const clText = await clearanceRes.text();
-          try {
-            const clJson = JSON.parse(clText);
-            if (clJson && (clJson.status || clJson.data || clJson.records)) {
-              gatewayData = clJson;
-            }
-          } catch {}
-        }
-      }
-    } catch (netErr) {
-      console.warn('Gateway connection error in IPE status check:', netErr);
     }
 
-    // 4. Extract matched record directly from provider payload
-    let matchedReq: any = null;
-    if (gatewayData?.data?.requests && Array.isArray(gatewayData.data.requests)) {
-      matchedReq = gatewayData.data.requests.find(
-        (r: any) => String(r.tracking_id || '').toUpperCase() === cleanId
-      );
-    } else if (gatewayData?.requests && Array.isArray(gatewayData.requests)) {
-      matchedReq = gatewayData.requests.find(
-        (r: any) => String(r.tracking_id || '').toUpperCase() === cleanId
-      );
-    } else if (gatewayData?.data?.records && Array.isArray(gatewayData.data.records)) {
-      matchedReq = gatewayData.data.records.find(
-        (r: any) => String(r.tracking_id || r.tracking_no || '').toUpperCase() === cleanId
-      );
-    } else if (gatewayData?.records && Array.isArray(gatewayData.records)) {
-      matchedReq = gatewayData.records.find(
-        (r: any) => String(r.tracking_id || r.tracking_no || '').toUpperCase() === cleanId
-      );
-    } else if (gatewayData?.data && typeof gatewayData.data === 'object' && !Array.isArray(gatewayData.data)) {
-      matchedReq = gatewayData.data;
-    }
+    const { data: candidates } = await histQuery;
+    const matchingRows = (candidates || []).filter(
+      (r: any) => tidsMatch(r.query_value, cleanId) || tidsMatch(r.reference, cleanId)
+    );
+    const submission =
+      (reqRef
+        ? matchingRows.find((r: any) => String(r.reference || '').trim() === reqRef && !r.refunded && Number(r.amount_charged || 0) > 0)
+        : null) ||
+      matchingRows.find((r: any) => !r.refunded && Number(r.amount_charged || 0) > 0) ||
+      matchingRows[0] ||
+      null;
 
-    // 5. Determine direct provider lifecycle status
-    // Status Meanings from Documentation:
-    // - pending: Received and waiting to be processed (Queued). refunded: false
-    // - processing: Being worked on (In Progress). refunded: false
-    // - completed: Finished. admin_reply contains result (Cleared). refunded: false
-    // - failed: Could not be processed. Amount refunded (Failed / Refunded). refunded: true
-    const rawStatus = String(matchedReq?.status || '').toLowerCase().trim();
-    const isProviderRefunded = matchedReq?.refunded === true || String(matchedReq?.refunded) === 'true';
-    const adminReply = matchedReq?.admin_reply || matchedReq?.reply || matchedReq?.message || '';
+    const storedBatchId = reqRef || String(submission?.reference || '').trim();
+    const isSpecial =
+      String(body.service_mode || '').toLowerCase() === 'special' ||
+      body.is_special === true ||
+      /special/i.test(String(submission?.service_type || ''));
 
-    let currentStatus = 'pending';
-    let replyText = '';
-    let isProviderFailed = false;
+    const { matched, envelope, batchId } = await queryIpeProviderStatus({
+      trackingId: cleanId,
+      batchId: storedBatchId,
+      isSpecial,
+      apiKey,
+    });
 
-    if (rawStatus === 'completed' || rawStatus === 'cleared') {
-      currentStatus = 'cleared';
-      replyText = adminReply ? `Clearance Completed: ${adminReply}` : 'IPE Clearance completed successfully.';
-    } else if (rawStatus === 'processing' || rawStatus === 'in progress') {
-      currentStatus = 'processing';
-      replyText = 'IPE clearance is in progress and currently being worked on.';
-    } else if (rawStatus === 'pending' || rawStatus === 'queued') {
-      currentStatus = 'pending';
-      replyText = 'IPE clearance request received and queued waiting to be processed.';
-    } else if (rawStatus === 'failed' || isProviderRefunded) {
-      // Must come directly from the provider!
-      currentStatus = 'refunded';
-      isProviderFailed = true;
-      replyText = adminReply ? `IPE clearance failed: ${adminReply}` : 'IPE clearance could not be processed and was refunded by provider.';
-    } else {
-      // If provider endpoint did not return a match (e.g. gateway query miss or still indexing),
-      // DO NOT fail or refund! Preserve the current database status (defaulting to 'pending' / Queued).
-      currentStatus = submission?.status || 'pending';
-      replyText = submission?.reply || 'IPE clearance request received and queued waiting to be processed.';
-    }
+    if (matched) {
+      const isProviderRefunded =
+        matched.refunded === true ||
+        matched.refunded === 'true' ||
+        matched.refunded === 1 ||
+        String(matched.status || '').toLowerCase().includes('refund');
 
-    // 6. AUTO-REFUND POLICY:
-    // Only refunded when the API source confirms failed or refunded directly from the provider!
-    let refundDetails: { amount: number; new_balance: number; reason: string } | null = null;
+      const canonicalStatus = mapIpeProviderStatus(matched.status, isProviderRefunded);
+      const isCleared = canonicalStatus === 'cleared';
+      const isFailedOrRefunded = canonicalStatus === 'failed' || canonicalStatus === 'refunded';
 
-    if (isProviderFailed) {
-      const targetUserId = submission?.user_id || authUser.id;
-      const targetUserEmail = submission?.user_email || authUser.email;
-      const defaultPrice = isSpecialSubmission ? 1000 : 350;
-      const debitedAmount =
-        submission?.amount_charged !== undefined ? submission.amount_charged : defaultPrice;
-      const alreadyRefunded = submission?.refunded === true;
+      const replyText = formatIpeReplyText(matched, canonicalStatus, cleanId);
+      const extractedNin = extractNinFromMatch(matched, replyText);
+      const downloadUrl = matched.download_url || matched.slip_url || matched.pdf_url || null;
+      const firstName = matched.first_name || matched.firstname || submission?.first_name || null;
+      const middleName =
+        matched.middle_name || matched.middlename || submission?.middle_name || null;
+      const lastName =
+        matched.last_name || matched.lastname || matched.surname || submission?.last_name || null;
+      const dob = matched.date_of_birth || matched.dob || submission?.date_of_birth || null;
 
-      if (!alreadyRefunded && debitedAmount > 0 && targetUserId) {
+      let refundInfo: { amount: number; new_balance?: number } | null = null;
+      let finalStatus: CanonicalIpeStatus = canonicalStatus;
+
+      if (
+        isFailedOrRefunded &&
+        submission &&
+        !submission.refunded &&
+        (submission.amount_charged || 0) > 0 &&
+        submission.user_id
+      ) {
+        const refundAmt = Number(submission.amount_charged) || 0;
         const refundRes = await refundUserWallet(
-          targetUserId,
-          debitedAmount,
-          `Refund: Failed IPE Clearance (${cleanId})`
+          submission.user_id,
+          refundAmt,
+          `IPE Clearance Failed Refund (${cleanId})`,
+          submission.user_email
         );
-
-        if (refundRes.success && refundRes.new_balance !== undefined) {
-          refundDetails = {
-            amount: debitedAmount,
-            new_balance: refundRes.new_balance,
-            reason: adminReply || 'Failed IPE clearance confirmed by provider',
-          };
-
-          if (submission?.id) {
-            await supabase
-              .from('verification_history')
-              .update({
-                status: 'refunded',
-                refunded: true,
-                refund_reason: adminReply || 'Failed IPE clearance confirmed by provider',
-                refunded_at: new Date().toISOString(),
-                reply: `IPE clearance failed (${adminReply || 'Could not be processed'}). ₦${debitedAmount} refunded to ${targetUserEmail}.`,
-              })
-              .eq('id', submission.id);
-          }
+        if (refundRes.success) {
+          finalStatus = 'refunded';
+          refundInfo = { amount: refundAmt, new_balance: refundRes.new_balance };
         }
+      } else if (submission?.refunded) {
+        finalStatus = 'refunded';
       }
 
-      const isCurrentSubmitter = authUser.id === targetUserId;
-      replyText = refundDetails
-        ? isCurrentSubmitter
-          ? `IPE clearance failed: ${adminReply || 'Could not be processed'}. ₦${refundDetails.amount} has been automatically refunded to your wallet.`
-          : `IPE clearance failed: ${adminReply || 'Could not be processed'}. ₦${refundDetails.amount} has been refunded to ${targetUserEmail}.`
-        : alreadyRefunded
-        ? `IPE clearance failed. This request was already previously refunded to ${targetUserEmail}.`
-        : `IPE clearance failed: ${adminReply || 'Could not be processed'}.`;
+      if (submission?.id) {
+        const nextRef =
+          batchId &&
+            !batchId.startsWith('IPE_') &&
+            !batchId.startsWith('IPE-')
+            ? batchId
+            : submission.reference;
+
+        const updatePayload: Record<string, any> = {
+          status: finalStatus,
+          reply: replyText,
+          success: isCleared,
+          reference: nextRef,
+          first_name: firstName,
+          middle_name: middleName,
+          last_name: lastName,
+          date_of_birth: dob,
+          download_url: downloadUrl || submission.download_url || null,
+        };
+
+        if (refundInfo) {
+          updatePayload.refunded = true;
+          updatePayload.refunded_at = new Date().toISOString();
+          updatePayload.refund_reason = replyText;
+        }
+
+        await supabase
+          .from('verification_history')
+          .update(updatePayload)
+          .eq('id', submission.id);
+      }
 
       return NextResponse.json({
-        success: false,
-        status: 'refunded',
+        success: isCleared,
+        status: finalStatus,
         tracking_id: cleanId,
-        reference: submission?.reference || cleanId,
+        batch_id: batchId || storedBatchId || null,
         reply: replyText,
-        refund: isCurrentSubmitter ? refundDetails || undefined : undefined,
+        nin: extractedNin,
+        first_name: firstName,
+        middle_name: middleName,
+        last_name: lastName,
+        date_of_birth: dob,
+        download_url: downloadUrl,
+        refund: refundInfo,
       });
     }
 
-    // 7. Update verification_history if status changed to cleared or processing
-    if (submission?.id && currentStatus !== submission.status) {
-      await supabase
-        .from('verification_history')
-        .update({
-          status: currentStatus,
-          reply: replyText,
-        })
-        .eq('id', submission.id);
-    }
+    // Provider returned no match yet (still indexing or throttled) — NEVER overwrite DB with "Tracking ID not found"
+    const envMessage = String(envelope?.message || envelope?.error || '').trim();
+    const rateLimited = /too\s*many\s*attempts|rate\s*limit/i.test(envMessage);
+    const existingStatus = submission?.refunded
+      ? 'refunded'
+      : mapIpeProviderStatus(submission?.status || 'new', false);
+
+    const existingReply =
+      submission?.reply && !isNoiseIpeReply(submission.reply)
+        ? submission.reply
+        : defaultReplyForIpeStatus(existingStatus);
 
     return NextResponse.json({
-      success: true,
-      status: currentStatus,
+      success: existingStatus === 'cleared',
+      status: existingStatus,
       tracking_id: cleanId,
-      reference: submission?.reference || cleanId,
-      reply: replyText,
-      download_url: gatewayData?.download_url || gatewayData?.pdf_url || null,
-      data: matchedReq || null,
+      batch_id: storedBatchId || null,
+      reply: existingReply,
+      download_url: submission?.download_url || null,
+      rate_limited: rateLimited,
     });
-  } catch (err: unknown) {
-    const errorMsg = err instanceof Error ? err.message : 'Internal server error';
-    return NextResponse.json({ success: false, error: errorMsg }, { status: 500 });
+  } catch (err: any) {
+    console.error('IPE Status Route Error:', err);
+    return NextResponse.json(
+      { success: false, error: err?.message || 'IPE status check error' },
+      { status: 500 }
+    );
   }
 }

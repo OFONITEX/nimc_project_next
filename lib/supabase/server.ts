@@ -5,7 +5,7 @@ const SUPABASE_KEY =
   process.env.SUPABASE_SERVICE_ROLE_KEY ||
   process.env.SUPABASE_ANON_KEY ||
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-  '';
+  'sb_publishable_CyhLcKzUf6AwJDGF-6tApQ_xTPFwMdL';
 
 export const getSupabaseServer = () => {
   return createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -30,11 +30,7 @@ export interface AuthenticatedUser {
  * Validates request Bearer token and returns the authenticated user profile.
  */
 export async function getAuthenticatedUser(request: Request, overrideToken?: string): Promise<AuthenticatedUser | null> {
-  let authHeader = overrideToken || request.headers.get('authorization') || request.headers.get('Authorization');
-  if (!authHeader) {
-    const devToken = await getDevAdminToken();
-    if (devToken) authHeader = devToken;
-  }
+  const authHeader = overrideToken || request.headers.get('authorization') || request.headers.get('Authorization');
   if (!authHeader) return null;
 
   const token = authHeader.replace(/^Bearer\s+/i, '').trim();
@@ -85,8 +81,8 @@ let devTokenExpiry = 0;
 /**
  * Generates or retrieves a cached active session token for local development testing.
  */
-export async function getDevAdminToken(): Promise<string | null> {
-  if (cachedDevToken && Date.now() < devTokenExpiry) {
+export async function getDevAdminToken(forceRefresh = false): Promise<string | null> {
+  if (!forceRefresh && cachedDevToken && Date.now() < devTokenExpiry) {
     return cachedDevToken;
   }
   try {

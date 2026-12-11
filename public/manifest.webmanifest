@@ -1,0 +1,22 @@
+{
+  "name": "OFONITECH SOLUTIONZ — Identity Verification",
+  "short_name": "myninverify",
+  "description": "Enterprise NIN Verification, BVN Services, Identity APIs, and Custom Technology Solutions in Nigeria.",
+  "start_url": "/dashboard",
+  "display": "standalone",
+  "background_color": "#008751",
+  "theme_color": "#008751",
+  "icons": [
+    {
+      "src": "/img/ofonitech_logo.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg"
+    },
+    {
+      "src": "/img/ofonitech_logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    }
+  ]
+}
+

@@ -67,9 +67,11 @@ export function PersonalizationSlipCards({
   
   // Local cache of updated records so realtime changes show immediately without waiting for full page reload
   const [realtimeOverrides, setRealtimeOverrides] = React.useState<Record<string, Partial<PersonalizationRecord>>>({});
+  const [lastSyncedAt, setLastSyncedAt] = React.useState<string | null>(null);
 
-  // Track which IDs have already been auto-polled to avoid endless loops
-  const autoCheckedRef = React.useRef<Set<string>>(new Set());
+  // Track which completed cards already had a one-time photo hydration attempt this session
+  const photoHydratedRef = React.useRef<Set<string>>(new Set());
+  const pollCursorRef = React.useRef<number>(0);
 
   // Enforce client isolation so non-admins only see records belonging to their account
   const visibleItems = React.useMemo(() => {
@@ -81,36 +83,123 @@ export function PersonalizationSlipCards({
     );
   }, [items, isAdmin, currentUser?.id, currentUser?.email]);
 
-  // 1. REALTIME AUTO-FETCHER & RECURRING SYNC:
-  // Automatically pull live report for pending, new, or processing records and store in Supabase in realtime
+  const visibleItemsRef = React.useRef<PersonalizationRecord[]>([]);
+  const overridesRef = React.useRef<Record<string, Partial<PersonalizationRecord>>>({});
+  const inFlightRef = React.useRef<Set<string>>(new Set());
+
   React.useEffect(() => {
-    if (!visibleItems || visibleItems.length === 0) return;
+    visibleItemsRef.current = visibleItems;
+  }, [visibleItems]);
 
-    const pollActiveRecords = () => {
-      const activeRecords = visibleItems.filter((row) => {
-        const override = realtimeOverrides[row.id] || {};
-        const st = (override.status || row.status || '').toLowerCase();
-        const rep = (override.reply || row.reply || '').toLowerCase();
-        const isDone = st === 'completed' || st === 'successful' || !!override.download_url || !!row.download_url;
-        const isTerm = isDone || st === 'failed' || st === 'ipe' || rep.includes('abis') || rep.includes('ipe');
+  React.useEffect(() => {
+    overridesRef.current = realtimeOverrides;
+  }, [realtimeOverrides]);
+
+  const isRecordNeedsLiveSync = (row: PersonalizationRecord, override: Partial<PersonalizationRecord>) => {
+    const st = String(override.status || row.status || 'pending').toLowerCase();
+    const rep = String(override.reply || row.reply || '').toLowerCase();
+    const dlUrl = override.download_url || row.download_url;
+    if (st === 'failed' || st === 'ipe' || /\b(ipe|abis)\b/i.test(rep)) return false;
+    // Still active if pending/new/processing OR if previously marked completed without a download_url (or still says processing)
+    const hasCompletedSlip = (st === 'completed' || st === 'successful' || st === 'cleared') && !!dlUrl && !/\b(processing|awaiting)\b/i.test(rep);
+    return !hasCompletedSlip;
+  };
+
+  // 1. REALTIME AUTO-FETCHER & SEQUENTIAL ACTIVE POLLING:
+  // Polls non-terminal / unverified-completion records gently (at most 2 at a time every 15s)
+  // so we never overload the upstream gateway, plus one-time photo hydration for completed cards.
+  React.useEffect(() => {
+    let cancelled = false;
+
+    const pollActiveRecords = async () => {
+      if (cancelled) return;
+      const currentItems = visibleItemsRef.current || [];
+      const currentOverrides = overridesRef.current || {};
+      if (currentItems.length === 0) return;
+
+      const activeRecords = currentItems.filter((row) => {
+        const override = currentOverrides[row.id] || {};
         const tid = row.query_value || row.reference;
-        return !isTerm && !!tid;
+        return !!tid && !inFlightRef.current.has(row.id) && isRecordNeedsLiveSync(row, override);
       });
 
-      if (activeRecords.length === 0) return;
-
-      activeRecords.slice(0, 3).forEach((record) => {
-        handleCheckStatus(record.query_value || record.reference || '', record.id, true);
+      const needsOneTimePhoto = currentItems.filter((row) => {
+        const override = currentOverrides[row.id] || {};
+        const tid = row.query_value || row.reference;
+        const hasPhoto = !!(override.photo_data || row.photo_data);
+        return (
+          !!tid &&
+          !hasPhoto &&
+          !photoHydratedRef.current.has(row.id) &&
+          !inFlightRef.current.has(row.id) &&
+          !isRecordNeedsLiveSync(row, override)
+        );
       });
+
+      const batch: PersonalizationRecord[] = [];
+      if (activeRecords.length > 0) {
+        const count = Math.min(3, activeRecords.length);
+        for (let i = 0; i < count; i++) {
+          const idx = (pollCursorRef.current + i) % activeRecords.length;
+          batch.push(activeRecords[idx]);
+        }
+        pollCursorRef.current = (pollCursorRef.current + count) % activeRecords.length;
+      }
+
+      for (const rec of needsOneTimePhoto.slice(0, 1)) {
+        photoHydratedRef.current.add(rec.id);
+        batch.push(rec);
+      }
+
+      for (const record of batch) {
+        if (cancelled) break;
+        await handleCheckStatus(record.query_value || record.reference || '', record.id, true);
+      }
     };
 
-    pollActiveRecords();
-    const timer = setInterval(pollActiveRecords, 6000);
-    return () => clearInterval(timer);
-  }, [items, realtimeOverrides]);
+    const initialTimer = setTimeout(pollActiveRecords, 1200);
+    const intervalTimer = setInterval(pollActiveRecords, 15000);
+    return () => {
+      cancelled = true;
+      clearTimeout(initialTimer);
+      clearInterval(intervalTimer);
+    };
+  }, []);
+
+  // Re-trigger immediate check ONLY when brand-new active IDs appear
+  const activeIdsKey = React.useMemo(
+    () =>
+      visibleItems
+        .filter((i) => !['completed', 'successful', 'cleared', 'failed', 'ipe'].includes(String(i.status || '').toLowerCase()) || ((i.status === 'completed' || i.status === 'successful') && !i.download_url))
+        .map((i) => i.id)
+        .slice(0, 10)
+        .join(','),
+    [visibleItems]
+  );
+  const seenActiveKeyRef = React.useRef<string>('');
+  React.useEffect(() => {
+    if (!activeIdsKey || activeIdsKey === seenActiveKeyRef.current) return;
+    seenActiveKeyRef.current = activeIdsKey;
+    const t = setTimeout(async () => {
+      const currentItems = visibleItemsRef.current || [];
+      const currentOverrides = overridesRef.current || {};
+      const freshActive = currentItems.filter((row) => {
+        const override = currentOverrides[row.id] || {};
+        const tid = row.query_value || row.reference;
+        return !!tid && !inFlightRef.current.has(row.id) && isRecordNeedsLiveSync(row, override);
+      });
+      for (const rec of freshActive.slice(0, 2)) {
+        await handleCheckStatus(rec.query_value || rec.reference || '', rec.id, true);
+      }
+    }, 500);
+    return () => clearTimeout(t);
+  }, [activeIdsKey]);
 
   const handleCheckStatus = async (trackingId: string, recordId: string, isSilent = false) => {
     if (!trackingId) return;
+    if (inFlightRef.current.has(recordId)) return;
+    inFlightRef.current.add(recordId);
+
     if (!isSilent) {
       setCheckingIds((prev) => ({ ...prev, [recordId]: true }));
       setFeedbackMsg(null);
@@ -133,58 +222,39 @@ export function PersonalizationSlipCards({
 
       const result = await resp.json();
 
-      if (result) {
+      if (result && result.status) {
         const cData = result.data || {};
-        const newDlUrl = result.download_url || result.pdf_url || cData.download_url;
-        const newStatus = String(result.status || 'pending').toLowerCase();
+        const newDlUrl = result.download_url || result.pdf_url || cData.download_url || undefined;
+        const newStatus = String(result.status).toLowerCase();
         const newReply = result.reply || result.message || undefined;
 
-        // Apply realtime override immediately to the card
+        setLastSyncedAt(new Date().toLocaleTimeString());
+
+        // Apply realtime override immediately to the card (backend already persisted to Supabase)
         setRealtimeOverrides((prev) => ({
           ...prev,
           [recordId]: {
             status: newStatus,
-            first_name: cData.firstName || undefined,
-            middle_name: cData.middleName || undefined,
-            last_name: cData.lastName || undefined,
-            date_of_birth: cData.dateOfBirth || undefined,
-            gender: cData.gender || undefined,
-            photo_data: cData.photo || undefined,
+            first_name: cData.firstName || prev[recordId]?.first_name,
+            middle_name: cData.middleName || prev[recordId]?.middle_name,
+            last_name: cData.lastName || prev[recordId]?.last_name,
+            date_of_birth: cData.dateOfBirth || prev[recordId]?.date_of_birth,
+            gender: cData.gender || prev[recordId]?.gender,
+            photo_data: cData.photo || prev[recordId]?.photo_data,
             reply: newReply,
-            download_url: newDlUrl || undefined,
+            download_url: newDlUrl || prev[recordId]?.download_url,
           },
         }));
-
-        // Persist status and live report to Supabase verification_history (Rule 2: never update nin column)
-        try {
-          const updatePayload: Record<string, any> = {
-            status: newStatus,
-            reply: newReply || null,
-          };
-          if (newDlUrl) updatePayload.download_url = newDlUrl;
-          if (cData.photo) updatePayload.photo_data = cData.photo;
-          if (cData.firstName) updatePayload.first_name = cData.firstName;
-          if (cData.lastName) updatePayload.last_name = cData.lastName;
-
-          await supabase
-            .from('verification_history')
-            .update(updatePayload)
-            .eq('id', recordId);
-        } catch (dbErr) {
-          console.warn('Realtime Supabase sync error:', dbErr);
-        }
 
         if (!isSilent) {
           setFeedbackMsg(null);
         }
-      } else {
-        if (!isSilent) {
-          setFeedbackMsg({
-            id: recordId,
-            msg: result.error || result.message || 'In progress on NIMC gateway. Please check again shortly.',
-            isError: true,
-          });
-        }
+      } else if (!isSilent) {
+        setFeedbackMsg({
+          id: recordId,
+          msg: result?.error || result?.message || 'In progress on NIMC gateway. Please check again shortly.',
+          isError: true,
+        });
       }
 
       if (!isSilent) {
@@ -199,6 +269,7 @@ export function PersonalizationSlipCards({
         });
       }
     } finally {
+      inFlightRef.current.delete(recordId);
       if (!isSilent) {
         setCheckingIds((prev) => ({ ...prev, [recordId]: false }));
       }
@@ -211,60 +282,90 @@ export function PersonalizationSlipCards({
     slipType?: string
   ) => {
     const override = realtimeOverrides[row.id] || {};
-    const effectiveRow = { ...row, ...override };
-    const details = extractCitizenDetails(effectiveRow);
-    const tracking = (details.trackingId || 'slip').replace(/[^a-zA-Z0-9]/g, '_');
-    const surname = (details.lastName || '').trim().replace(/[^a-zA-Z0-9]/g, '_');
-    const firstname = (details.firstName || '').trim().replace(/[^a-zA-Z0-9]/g, '_');
-    const namePrefix = [surname, firstname].filter(Boolean).join('_') || 'Citizen';
+    let effectiveRow: PersonalizationRecord & Record<string, any> = { ...row, ...override };
+
     const resolvedType = (slipType ? slipType.toUpperCase() : getSelectedSlipType(effectiveRow)) as 'PREMIUM' | 'STANDARD' | 'REGULAR';
     const chosenType = resolvedType === 'REGULAR' ? 'REGULAR' : resolvedType === 'STANDARD' ? 'STANDARD' : 'PREMIUM';
-    const fileName = `${namePrefix}_${chosenType}_Slip_${tracking}.pdf`;
 
     setDownloadingIds((prev) => ({ ...prev, [row.id]: chosenType }));
 
     try {
-      // Direct PDF download without opening new tabs
-      await generateClientSideSlipPdf({
-        citizen: details,
-        slipType: chosenType,
+      const rawTracking = effectiveRow.query_value || effectiveRow.reference || '';
+
+      // If passport photo or provider download_url isn't cached locally yet, query free status endpoint first
+      // so the downloaded slip ALWAYS includes the citizen's passport photo and official link.
+      if (rawTracking && (!effectiveRow.photo_data || !(existingLink || effectiveRow.download_url))) {
+        setDownloadingIds((prev) => ({ ...prev, [row.id]: 'Fetching Photo...' }));
+        try {
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+          const token = session?.access_token;
+          const stResp = await fetch('/api/personalization-status', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ tracking_id: rawTracking }),
+          });
+          if (stResp.ok) {
+            const stJson = await stResp.json();
+            const cData = stJson?.data || {};
+            const hydratedPatch: Partial<PersonalizationRecord> = {
+              status: stJson.status || effectiveRow.status,
+              first_name: cData.firstName || effectiveRow.first_name,
+              middle_name: cData.middleName || effectiveRow.middle_name,
+              last_name: cData.lastName || effectiveRow.last_name,
+              date_of_birth: cData.dateOfBirth || effectiveRow.date_of_birth,
+              gender: cData.gender || effectiveRow.gender,
+              photo_data: cData.photo || effectiveRow.photo_data,
+              download_url: stJson.download_url || stJson.pdf_url || cData.download_url || effectiveRow.download_url,
+              reply: stJson.reply || stJson.message || effectiveRow.reply,
+            };
+            effectiveRow = { ...effectiveRow, ...hydratedPatch };
+            setRealtimeOverrides((prev) => ({
+              ...prev,
+              [row.id]: { ...prev[row.id], ...hydratedPatch },
+            }));
+          }
+        } catch (hydrateErr) {
+          console.warn('Pre-download photo hydration skipped:', hydrateErr);
+        }
+      }
+
+      const details = extractCitizenDetails(effectiveRow);
+      const tracking = (details.trackingId || rawTracking || 'slip').replace(/[^a-zA-Z0-9]/g, '_');
+      const surname = (details.lastName || '').trim().replace(/[^a-zA-Z0-9]/g, '_');
+      const firstname = (details.firstName || '').trim().replace(/[^a-zA-Z0-9]/g, '_');
+      const namePrefix = [surname, firstname].filter(Boolean).join('_') || 'Citizen';
+      const fileName = `${namePrefix}_${chosenType}_Slip_${tracking}.pdf`;
+
+      // 1. Prefer the authentic provider slip via /api/download-pdf (includes official embedded passport photo & layout).
+      // 2. Falls back to vector client-side generator (with hydrated photo_data) only if the provider link is unavailable.
+      let dlUrl = effectiveRow.download_url || existingLink || undefined;
+      if (dlUrl && !dlUrl.includes('filename=')) {
+        dlUrl += `${dlUrl.includes('?') ? '&' : '?'}filename=${encodeURIComponent(fileName)}`;
+      }
+      if (dlUrl && !dlUrl.includes('tracking_id=') && tracking) {
+        dlUrl += `${dlUrl.includes('?') ? '&' : '?'}tracking_id=${encodeURIComponent(tracking)}`;
+      }
+
+      await downloadSlipDirectly({
+        downloadUrl: dlUrl,
         fileName,
+        trackingId: tracking,
+        citizenData: effectiveRow,
+        slipType: chosenType,
         onStatusChange: (status) => {
           setDownloadingIds((prev) => ({ ...prev, [row.id]: status }));
         },
       });
-
-      // Transition status to successful immediately when client-side PDF is rendered
-      const successReply =
-        effectiveRow.reply && /nin/i.test(effectiveRow.reply)
-          ? effectiveRow.reply
-          : `Personalization completed successfully.${details.nin ? ` NIN: ${details.nin}` : ''}`;
-
-      setRealtimeOverrides((prev) => ({
-        ...prev,
-        [row.id]: {
-          status: 'successful',
-          reply: successReply,
-        },
-      }));
-
-      // Persist status update to Supabase verification_history (Rule 2: never update nin column)
-      try {
-        await supabase
-          .from('verification_history')
-          .update({
-            status: 'successful',
-            reply: successReply,
-          })
-          .eq('id', row.id);
-      } catch (dbErr) {
-        console.warn('Persist status update error:', dbErr);
-      }
     } catch (err: any) {
       console.warn('Direct PDF download error:', err);
       setFeedbackMsg({
         id: row.id,
-        msg: 'Slip rendering error: ' + (err.message || 'Please try again.'),
+        msg: 'Slip download error: ' + (err.message || 'Please try again.'),
         isError: true,
       });
     } finally {
@@ -296,14 +397,20 @@ export function PersonalizationSlipCards({
     setIsRefreshingAll(true);
     setFeedbackMsg(null);
     try {
-      const pendingItems = items.filter(
-        (i) => !i.download_url || !i.photo_data || i.status === 'pending' || i.status === 'processing'
-      );
+      const targetItems = visibleItems.filter((i) => {
+        const override = realtimeOverrides[i.id] || {};
+        return isRecordNeedsLiveSync(i, override) || !i.photo_data;
+      });
 
-      for (const item of pendingItems.slice(0, 10)) {
-        const tid = item.query_value || item.reference;
-        if (!tid) continue;
-        await handleCheckStatus(tid, item.id, true);
+      const list = targetItems.slice(0, 12);
+      for (let i = 0; i < list.length; i += 4) {
+        const chunk = list.slice(i, i + 4);
+        await Promise.allSettled(
+          chunk.map((item) => {
+            const tid = item.query_value || item.reference;
+            return tid ? handleCheckStatus(tid, item.id, true) : Promise.resolve();
+          })
+        );
       }
 
       await onRefresh();
@@ -333,12 +440,18 @@ export function PersonalizationSlipCards({
       {/* Header bar with counter & Refresh All button */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1">
         <div>
-          <h3 className="text-sm sm:text-base font-extrabold text-gray-900 flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-[#008751]" />
-            Personalization Results &amp; Realtime Slips
-          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm sm:text-base font-extrabold text-gray-900 flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-[#008751]" />
+              Personalization Results &amp; Realtime Slips
+            </h3>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              Live Provider Stream{lastSyncedAt ? ` • ${lastSyncedAt}` : ''}
+            </span>
+          </div>
           <p className="text-[11px] text-gray-500">
-            {isAdmin ? "All customers' personalization slips and live reports." : 'Your personalization slips and verified identity results.'}
+            {isAdmin ? "All customers' personalization slips and live provider reports." : 'Your personalization slips and verified identity results.'}
           </p>
         </div>
         <button
@@ -363,49 +476,42 @@ export function PersonalizationSlipCards({
           const replyText = String(effectiveRow.reply || '');
           const statusText = String(effectiveRow.status || '');
 
+          const statusLower = String(effectiveRow.status || 'pending').toLowerCase();
+          const hasValidResult = !!effectiveRow.download_url || !!(effectiveRow.first_name || details.nin);
+          const replyIndicatesQueue = /\b(being processed|awaiting processing|request received and processing)\b/i.test(replyText);
+
           const isAbis =
             /\b(ready\s*for\s*abis|abis)\b/i.test(replyText) ||
             /\b(ready\s*for\s*abis|abis)\b/i.test(statusText);
 
           const isIpe =
             isAbis ||
-            effectiveRow.status === 'ipe' ||
+            statusLower === 'ipe' ||
             /\b(ipe|invalid\s*phone|clearance\s*required|requires\s*ipe)\b/i.test(replyText);
 
           const isCompleted =
             !isIpe &&
-            (effectiveRow.status === 'completed' ||
-            effectiveRow.status === 'successful' ||
-            effectiveRow.status === 'cleared' ||
-            !!effectiveRow.download_url ||
-            !!details.nin ||
-            (effectiveRow.reply && /clear|complete|success/i.test(effectiveRow.reply)));
+            ((statusLower === 'completed' || statusLower === 'successful' || statusLower === 'cleared') && (hasValidResult || !replyIndicatesQueue) ||
+              !!effectiveRow.download_url ||
+              !!details.nin);
 
-          const isNew =
+          const isPending =
             !isIpe &&
             !isCompleted &&
-            (effectiveRow.status === 'new' ||
-             statusText === 'new' ||
-             /\b(new|newly\s*submitted|queued|received)\b/i.test(replyText) ||
-             /\b(new|newly\s*submitted|queued|received)\b/i.test(statusText));
+            (statusLower === 'pending' || statusLower === 'new' || statusLower === 'submitted' || statusLower === 'queued');
 
           const isProcessing =
             !isIpe &&
             !isCompleted &&
-            !isNew &&
-            (effectiveRow.status === 'processing' ||
-             effectiveRow.status === 'pending' ||
-             effectiveRow.status === 'submitted' ||
-             /\b(process(ing)?|in-progress|in\s*progress|review|treating|gateway)\b/i.test(replyText) ||
-             /\b(process(ing)?|in-progress|in\s*progress|review|treating|gateway)\b/i.test(statusText));
+            !isPending &&
+            (statusLower === 'processing' || statusLower === 'in_progress' || statusLower === 'in-progress' || replyIndicatesQueue);
 
           const isFailed =
             !isIpe &&
             !isCompleted &&
-            !isNew &&
+            !isPending &&
             !isProcessing &&
-            (effectiveRow.status === 'failed' ||
-            (effectiveRow.reply && /fail|reject|disapprov/i.test(effectiveRow.reply) && !/process|new|queue|delay/i.test(effectiveRow.reply)));
+            statusLower === 'failed';
 
           const displayName = details.fullName && details.fullName !== 'VERIFIED CITIZEN'
             ? details.fullName
@@ -468,9 +574,9 @@ export function PersonalizationSlipCards({
                         <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 border border-rose-500/30 px-2.5 py-0.5 text-[10px] sm:text-[11px] font-bold text-rose-400">
                           <AlertCircle className="h-3 w-3" /> Failed
                         </span>
-                      ) : isNew ? (
+                      ) : isPending ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 border border-sky-500/40 px-2.5 py-0.5 text-[10px] sm:text-[11px] font-bold text-sky-300 animate-pulse">
-                          <Clock className="h-3 w-3" /> New
+                          <Clock className="h-3 w-3" /> Pending
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/15 border border-blue-500/30 px-2.5 py-0.5 text-[10px] sm:text-[11px] font-bold text-blue-400">
@@ -554,10 +660,10 @@ export function PersonalizationSlipCards({
                           <CheckCircle2 className="h-3.5 w-3.5 shrink-0 mt-0.5 text-emerald-400" />
                           <span>{effectiveRow.reply || 'Personalization completed successfully. Slip ready for download.'}</span>
                         </div>
-                      ) : isNew ? (
+                      ) : isPending ? (
                         <div className="flex items-start gap-1.5 text-[11px] font-medium text-sky-300">
                           <Clock className="h-3.5 w-3.5 shrink-0 mt-0.5 text-sky-400 animate-pulse" />
-                          <span>{effectiveRow.reply || 'Personalization request received (New). Moving to processing queue...'}</span>
+                          <span>{effectiveRow.reply || 'Personalization request is pending in queue...'}</span>
                         </div>
                       ) : (
                         <div className="flex items-start gap-1.5 text-[11px] font-medium text-blue-300">
@@ -575,12 +681,13 @@ export function PersonalizationSlipCards({
                   </div>
                 </div>
 
-                {/* Right: SLIP ON Badge + Action Download Buttons */}
+                {/* Right: SLIP ON Badge (only when completed) + Action Buttons */}
                 <div className="flex flex-row md:flex-col items-center md:items-end justify-between md:justify-center w-full md:w-auto gap-2.5 pt-2 md:pt-0 border-t border-slate-800 md:border-t-0 shrink-0">
-                  {/* Top Badge: SLIP ON */}
-                  <span className="inline-flex items-center gap-1 rounded-md bg-white text-[#0f172a] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider shadow-xs">
-                    <FileText className="h-3 w-3 text-sky-600" /> SLIP ON
-                  </span>
+                  {isCompleted && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-white text-[#0f172a] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider shadow-xs">
+                      <FileText className="h-3 w-3 text-sky-600" /> SLIP ON
+                    </span>
+                  )}
 
                   {/* Action Buttons: DOWNLOAD PREMIUM & REGULAR / SEND FOR IPE / CHECK STATUS */}
                   {isAbis ? (

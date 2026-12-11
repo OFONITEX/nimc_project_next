@@ -39,8 +39,33 @@ export function SignupPage() {
     setSuccessMessage(null);
 
     const fullName = `${values.firstname.trim()} ${values.othername ? values.othername.trim() + ' ' : ''}${values.surname.trim()}`.trim();
+    const assignedRole = values.category === 'Regular user' ? 'operator' : 'agent';
 
     try {
+      // 1. Mandatory NIMC verification check on new signup
+      const verifyRes = await fetch('/api/verify-nin-signup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nin: values.nin.trim(),
+          firstname: values.firstname.trim(),
+          surname: values.surname.trim(),
+          phoneNumber: values.phoneNumber.trim(),
+        }),
+      });
+
+      const verifyData = await verifyRes.json().catch(() => null);
+
+      if (!verifyRes.ok || !verifyData?.verified) {
+        setErrorMessage(
+          verifyData?.error ||
+            'NIN verification failed. You must provide a valid NIMC-registered NIN to create an account.'
+        );
+        setIsLoading(false);
+        return;
+      }
+
+      // 2. Register user with verified NIN metadata
       const { data, error } = await supabase.auth.signUp({
         email: values.email.trim(),
         password: values.password,
@@ -49,7 +74,11 @@ export function SignupPage() {
             full_name: fullName,
             firstname: values.firstname.trim(),
             surname: values.surname.trim(),
-            role: 'agent',
+            phone_number: values.phoneNumber.trim(),
+            nin: values.nin.trim(),
+            nin_verified: true,
+            category: values.category,
+            role: assignedRole,
             referral_code: referralCode || undefined,
           },
         },
@@ -70,19 +99,41 @@ export function SignupPage() {
           }
         }
 
-        // Upsert user profile record in users table
+        // Upsert user profile record in users table (using verified schema columns only)
         try {
           await supabase.from('users').upsert({
             id: data.user.id,
             email: values.email.trim(),
             full_name: fullName,
-            role: 'agent',
+            role: assignedRole,
             wallet_balance: 0.0,
             password_hash: 'supabase_auth',
             is_active: true,
           });
         } catch (upsertErr) {
           console.warn('Profile upsert notice:', upsertErr);
+        }
+
+        // Automatically generate Moniepoint dedicated virtual account with verified NIN
+        try {
+          const { data: sessionData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+          const token = sessionData?.session?.access_token;
+          await fetch('/api/monnify-reserve-account/', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({
+              userId: data.user.id,
+              customerEmail: values.email.trim(),
+              customerName: fullName,
+              nin: values.nin.trim(),
+              phone: values.phoneNumber.trim(),
+            }),
+          });
+        } catch (acctErr) {
+          console.warn('Automatic virtual account reservation notice:', acctErr);
         }
 
         // Authoritative server-side profile sync with referral attribution
@@ -94,7 +145,9 @@ export function SignupPage() {
               id: data.user.id,
               email: values.email.trim(),
               full_name: fullName,
-              role: 'agent',
+              phone_number: values.phoneNumber.trim(),
+              category: values.category,
+              role: assignedRole,
               referral_code: referralCode || undefined,
             }),
           });
@@ -102,7 +155,7 @@ export function SignupPage() {
           console.warn('Server profile registration notice:', apiErr);
         }
 
-        setSuccessMessage('Account created successfully! Redirecting...');
+        setSuccessMessage('NIN verified successfully! Account created & dedicated virtual account assigned. Redirecting...');
         setTimeout(() => {
           router.push('/dashboard');
         }, 1200);

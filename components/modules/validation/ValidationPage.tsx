@@ -33,7 +33,8 @@ import { Input } from '@/components/ui/atoms/Input';
 import { ContentWidthContainer } from '@/components/ui/molecules/ContentWidthContainer';
 import { formatMoney } from '@/helpers/format/formatMoney';
 import { supabase } from '@/lib/supabase/client';
-import { LiveStatusReportModal, LiveStatusReport } from '@/components/ui/molecules/LiveStatusReportModal';
+import { LiveStatusReport } from '@/components/ui/molecules/LiveStatusReportModal';
+import { ValidationReportCards } from './ValidationReportCards';
 
 export type ValidationType = 'no-record' | 'bank' | 'sim' | 'photo' | 'modification';
 
@@ -118,43 +119,119 @@ export function ValidationPage() {
 
   const activeOption = validationOptions.find((o) => o.id === activeType) || validationOptions[0];
 
-  // Load history
+  // Load history from server API first (with client fallback)
   const loadValidationHistory = React.useCallback(async () => {
-    if (!currentUser?.id && !currentUser?.email) return;
+    if (!currentUser?.id && !currentUser?.email) return [];
     try {
-      let query = supabase
-        .from('verification_history')
-        .select('*')
-        .ilike('service_type', '%validation%')
-        .order('created_at', { ascending: false })
-        .limit(25);
+      let rows: any[] = [];
+      let apiSucceeded = false;
 
-      if (!isAdmin) {
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        const token = session?.access_token;
+        const res = await fetch('/api/validation-history/', {
+          cache: 'no-store',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && Array.isArray(json.rows)) {
+            rows = json.rows;
+            apiSucceeded = true;
+          }
+        }
+      } catch (apiErr) {
+        console.warn('Validation API history fetch error:', apiErr);
+      }
+
+      if (!apiSucceeded) {
+        let query = supabase
+          .from('verification_history')
+          .select('*')
+          .ilike('service_type', '%validation%')
+          .order('created_at', { ascending: false })
+          .limit(35);
+
         if (currentUser?.id && currentUser?.email) {
-          query = query.or(`user_id.eq.${currentUser.id},user_email.eq.${currentUser.email}`);
+          query = query.or(`user_id.eq.${currentUser.id},user_email.ilike.${currentUser.email}`);
         } else if (currentUser?.id) {
           query = query.eq('user_id', currentUser.id);
         } else if (currentUser?.email) {
-          query = query.eq('user_email', currentUser.email);
+          query = query.ilike('user_email', currentUser.email);
         }
+        const { data } = await query;
+        rows = data || [];
       }
-      const { data } = await query;
-      let rows = data || [];
-      if (!isAdmin) {
-        rows = rows.filter((r: any) =>
+
+      rows = rows.filter(
+        (r: any) =>
           (currentUser?.id && r.user_id === currentUser.id) ||
-          (currentUser?.email && (r.user_email || '').toLowerCase().trim() === (currentUser.email || '').toLowerCase().trim())
-        );
-      }
+          (currentUser?.email &&
+            (r.user_email || '').toLowerCase().trim() === (currentUser.email || '').toLowerCase().trim())
+      );
       setHistoryRows(rows);
+      return rows;
     } catch (e) {
       console.warn('Validation history load error:', e);
+      return [];
     }
   }, [currentUser?.id, currentUser?.email, isAdmin]);
 
+  // Initial load + Supabase Realtime subscription for live validation report streaming
   React.useEffect(() => {
     loadValidationHistory();
-  }, [loadValidationHistory]);
+
+    if (!currentUser?.id && !currentUser?.email) return;
+
+    const channel = supabase
+      .channel(`validation-live-${currentUser.id || normalizedEmail}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'verification_history',
+        },
+        (payload: any) => {
+          if (payload?.eventType === 'DELETE' && payload?.old?.id) {
+            setHistoryRows((prev) => prev.filter((r) => r.id !== payload.old.id));
+            return;
+          }
+          const record = payload?.new;
+          if (!record || !record.id) return;
+          const svc = String(record.service_type || '').toLowerCase();
+          if (!svc.includes('validation')) return;
+
+          const belongsToUser =
+            (currentUser?.id && record.user_id === currentUser.id) ||
+            (normalizedEmail &&
+              String(record.user_email || '').toLowerCase().trim() === normalizedEmail);
+          if (!belongsToUser) return;
+
+          setHistoryRows((prev) => {
+            const idx = prev.findIndex((r) => r.id === record.id);
+            if (idx >= 0) {
+              const next = [...prev];
+              next[idx] = { ...next[idx], ...record };
+              return next;
+            }
+            return [record, ...prev];
+          });
+        }
+      )
+      .subscribe();
+
+    const syncInterval = setInterval(() => {
+      loadValidationHistory();
+    }, 12000);
+
+    return () => {
+      clearInterval(syncInterval);
+      supabase.removeChannel(channel);
+    };
+  }, [currentUser?.id, currentUser?.email, normalizedEmail, isAdmin, loadValidationHistory]);
 
   const handleSubmitValidation = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -763,102 +840,14 @@ export function ValidationPage() {
         </div>
       </div>
 
-      {/* ── 5. Validation History & Real-Time Progress Tracker Table ── */}
-      <div className="rounded-2xl border border-border bg-card shadow-xs overflow-hidden mt-6">
-        <div className="p-4 sm:p-5 border-b border-border flex items-center justify-between flex-wrap gap-2">
-          <div>
-            <h3 className="text-base font-bold text-foreground flex items-center gap-2">
-              <Clock className="h-4 w-4 text-[#008751]" /> Validation Requests History
-            </h3>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Status tracking for all submitted NIN validation records.
-            </p>
-          </div>
-          <Badge variant="outline" className="text-xs font-bold text-muted-foreground">
-            {historyRows.length} requests logged
-          </Badge>
-        </div>
-
-        <div className="overflow-x-auto -webkit-overflow-scrolling-touch">
-          {historyRows.length === 0 ? (
-            <div className="p-8 text-center text-xs text-muted-foreground italic">
-              No validation requests logged yet.
-            </div>
-          ) : (
-            <table className="w-full min-w-[650px] text-left text-xs">
-              <thead className="bg-muted/50 text-muted-foreground font-bold border-b border-border uppercase tracking-wider text-[10px]">
-                <tr>
-                  <th className="px-4 py-3">Date</th>
-                  <th className="px-4 py-3">Reference</th>
-                  <th className="px-4 py-3">NIN</th>
-                  <th className="px-4 py-3">Validation Type</th>
-                  <th className="px-4 py-3">Progress / Status</th>
-                  <th className="px-4 py-3">Latest Response / Reply</th>
-                  <th className="px-4 py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {historyRows.map((row) => (
-                  <tr key={row.id} className="hover:bg-muted/30 transition-colors">
-                    <td className="px-4 py-3 whitespace-nowrap text-muted-foreground">
-                      {new Date(row.created_at).toLocaleDateString()}
-                    </td>
-                    <td className="px-4 py-3 font-mono font-bold text-foreground">
-                      {row.reference || '—'}
-                    </td>
-                    <td className="px-4 py-3 font-mono font-semibold text-foreground">
-                      {row.query_value || '—'}
-                    </td>
-                    <td className="px-4 py-3 font-medium uppercase text-foreground">
-                      {row.service_type === 'validation_v2' ? (
-                        <span className="inline-flex items-center gap-1 font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 text-[10px]">
-                          <Layers className="h-3 w-3" /> V2 BATCH VALIDATION
-                        </span>
-                      ) : (
-                        (row.service_type || '').replace('validation_', '').replace(/_/g, ' ')
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      {getProgressBadge(row.status, row.created_at)}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground max-w-xs truncate" title={row.reply || ''}>
-                      {row.reply || 'Pending processing'}
-                    </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={checkingRef === row.reference || isChecking || isCheckingBatch}
-                        onClick={() => {
-                          if (row.service_type === 'validation_v2') {
-                            handleCheckBatchStatus(undefined, row.reference);
-                          } else {
-                            handleCheckStatus(undefined, row.reference);
-                          }
-                        }}
-                        className="h-7 px-2.5 text-[11px] font-bold border-gray-300 text-gray-700 hover:bg-gray-100 hover:text-foreground inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <RefreshCw className={`h-3 w-3 ${checkingRef === row.reference ? 'animate-spin' : ''}`} />
-                        Check Status
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
+      {/* ── 5. Validation Reports (Real-Time Provider Cards + View Reply Modal) ── */}
+      <div className="mt-6">
+        <ValidationReportCards
+          items={historyRows}
+          onRefresh={loadValidationHistory}
+          isAdmin={isAdmin}
+        />
       </div>
-
-      {/* ── Live Status Report Modal ── */}
-      <LiveStatusReportModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        isLoading={isChecking && !modalReport?.reply}
-        report={modalReport}
-        onRefresh={() => modalReport && handleCheckStatus(undefined, modalReport.trackingId)}
-      />
     </ContentWidthContainer>
   );
 }

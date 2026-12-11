@@ -76,7 +76,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Main Content Area */}
       <div className="flex flex-1 flex-col min-w-0 max-w-full transition-all duration-300 lg:pl-[270px]">
         <Topbar />
-        <main className="flex-1 p-3 pb-24 sm:p-6 sm:pb-12 lg:p-8 min-w-0 max-w-full">
+        <main className="flex-1 p-3 pb-28 sm:p-6 sm:pb-14 lg:p-8 lg:pb-12 min-w-0 max-w-full">
           {children}
         </main>
         <MobileBottomNav />

@@ -13,9 +13,14 @@ export interface UserProfile {
   referral_code?: string;
   referred_by?: string;
   created_at?: string;
+  nin?: string;
+  phone?: string;
+  photo?: string;
+  nin_photo?: string;
   monnify_account_number?: string;
   monnify_bank_name?: string;
   monnify_account_reference?: string;
+  monnify_account_name?: string;
   kyc_status?: 'none' | 'verified' | 'failed' | string;
   user_metadata?: Record<string, any>;
 }

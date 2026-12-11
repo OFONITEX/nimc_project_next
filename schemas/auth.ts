@@ -24,11 +24,39 @@ export const signupSchema = z.object({
 
 export type SignupFormValues = z.infer<typeof signupSchema>;
 
+export const signupCategoryEnum = z.enum(
+  [
+    'Regular user',
+    'SIM agent',
+    'NIN Agent',
+    'Computer Operator',
+    'Bank staff',
+    'immigration officer',
+  ],
+  {
+    errorMap: () => ({ message: 'Please select a category' }),
+  }
+);
+
+export type SignupCategory = z.infer<typeof signupCategoryEnum>;
+
 export const fullSignupSchema = z
   .object({
     surname: z.string().min(1, 'Surname is required'),
     firstname: z.string().min(1, 'First name is required'),
     othername: z.string().optional(),
+    phoneNumber: z
+      .string()
+      .min(10, 'Valid phone number is required')
+      .regex(
+        /^(?:0|\+?234)?[789][01]\d{8}$/,
+        'Please enter a valid 11-digit phone number (e.g. 08012345678)'
+      ),
+    nin: z
+      .string()
+      .length(11, 'NIN must be exactly 11 digits')
+      .regex(/^\d{11}$/, 'NIN must contain only numbers'),
+    category: signupCategoryEnum,
     email: emailRule,
     password: passwordRule,
     password_confirmation: z.string().min(6, 'Please confirm your password'),
