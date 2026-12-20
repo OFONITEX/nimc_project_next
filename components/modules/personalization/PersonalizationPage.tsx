@@ -559,6 +559,14 @@ export function PersonalizationPage() {
 
       {/* ── 2. Notice Banners ── */}
       <div className="space-y-2.5">
+        {/* Green Network Restored Notice Box */}
+        <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/90 px-3.5 py-2.5 sm:px-4 sm:py-3 text-xs sm:text-sm text-emerald-900">
+          <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-[#008751]" />
+          <div>
+            <strong>Network Update:</strong> Personalization network is back! New personalization requests are now processing normally.
+          </div>
+        </div>
+
         {/* Blue Info Notice Box */}
         <div className="flex items-start gap-2.5 rounded-xl border border-sky-200 bg-sky-50/80 px-3.5 py-2.5 sm:px-4 sm:py-3 text-xs sm:text-sm text-sky-800">
           <Clock className="h-4 w-4 shrink-0 mt-0.5 text-sky-600" />

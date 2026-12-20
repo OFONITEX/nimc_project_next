@@ -1,3 +1,4 @@
+// [GUARDRAIL: verification_status_api] — Locked by guardrails.manifest.json. Run `npm run guardrails:open -- verification_status_api` before editing.
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServer } from '@/lib/supabase/server';
 

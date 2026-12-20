@@ -1,3 +1,4 @@
+// [GUARDRAIL: verification_status_api] — Locked by guardrails.manifest.json. Run `npm run guardrails:open -- verification_status_api` before editing.
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser, getSupabaseServer } from '@/lib/supabase/server';
 import { refundUserWallet } from '@/lib/supabase/wallet';
@@ -36,7 +37,7 @@ export async function POST(request: NextRequest) {
     const submission = historyItems && historyItems.length > 0 ? historyItems[0] : null;
 
     // 2. Query upstream Live Gateway
-    const ageApiKey = process.env.AGE_VERIFY_API_KEY || 'av_live_68735df178f2441999252efebf0fdfcf';
+    const ageApiKey = process.env.AGE_VERIFY_API_KEY || '';
     const statusUrls = [
       'https://ageverify.com.ng/api/v1/bvn_retrieval_status.php',
       'https://ageverify.com.ng/api/v1/bvn_status.php',

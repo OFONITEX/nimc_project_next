@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser, getDevAdminToken, getSupabaseServer } from '@/lib/supabase/server';
-import { deductUserWallet, resolveOrProvisionUserRecord } from '@/lib/supabase/wallet';
+import { deductUserWallet, refundUserWallet, resolveOrProvisionUserRecord } from '@/lib/supabase/wallet';
 
 export const dynamic = 'force-dynamic';
 
@@ -111,9 +111,9 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
-    if (!/^\S+@\S+\.\S+$/.test(targetEmail)) {
+    if (!/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(targetEmail)) {
       return NextResponse.json(
-        { success: false, error: 'Please enter a valid Email address.' },
+        { success: false, error: 'Please enter a valid email address with @ (e.g. name@gmail.com or name@yahoo.com).' },
         { status: 400 }
       );
     }
@@ -193,6 +193,12 @@ export async function POST(request: NextRequest) {
       .maybeSingle();
 
     if (histErr) {
+      await refundUserWallet(
+        userRow.id,
+        DELINK_PRICE,
+        `Rollback on failed Self Service Delink save (${reference})`,
+        normalizedEmail
+      );
       return NextResponse.json(
         { success: false, error: histErr.message || 'Failed saving Self Service Delink request' },
         { status: 500 }

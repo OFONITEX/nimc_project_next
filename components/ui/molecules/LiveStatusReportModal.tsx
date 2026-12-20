@@ -21,7 +21,8 @@ import Link from 'next/link';
 import { Zap, ArrowRight, AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/atoms/Button';
 import { Badge } from '@/components/ui/atoms/Badge';
-import { generateClientSideSlipPdf, extractCitizenDetails, getSelectedSlipType } from '@/lib/clientSlipGenerator';
+import { extractCitizenDetails, getSelectedSlipType } from '@/lib/clientSlipGenerator';
+import { downloadSlipDirectly } from '@/lib/downloadSlipPdf';
 
 export interface LiveStatusReport {
   trackingId: string;
@@ -92,11 +93,26 @@ export function LiveStatusReportModal({
     const namePrefix = [surname, firstname].filter(Boolean).join('_') || 'Citizen';
     const fName = `${namePrefix}_${chosenType}_Slip_${tracking}.pdf`;
 
+    const rawDl =
+      report.downloadUrl ||
+      cData.download_url ||
+      cData.pdf_url ||
+      cData.slip_url ||
+      (report as any)?.pdf_url ||
+      null;
+    const proxiedUrl = rawDl
+      ? rawDl.startsWith('/api/download-pdf')
+        ? `${rawDl}${rawDl.includes('tracking_id=') ? '' : `&tracking_id=${encodeURIComponent(tracking)}`}&filename=${encodeURIComponent(fName)}`
+        : `/api/download-pdf?url=${encodeURIComponent(rawDl)}&tracking_id=${encodeURIComponent(tracking)}&filename=${encodeURIComponent(fName)}`
+      : undefined;
+
     try {
-      await generateClientSideSlipPdf({
-        citizen: details,
-        slipType: chosenType,
+      await downloadSlipDirectly({
+        downloadUrl: proxiedUrl,
         fileName: fName,
+        trackingId: tracking,
+        citizenData: { ...report, ...cData, tracking_id: tracking },
+        slipType: chosenType,
       });
     } catch (e: any) {
       console.warn('Modal slip download failed:', e);

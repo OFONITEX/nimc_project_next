@@ -15,6 +15,8 @@ import {
   GraduationCap,
   FileEdit,
   Unlink,
+  UserPlus,
+  MessageSquare,
   BookOpen,
   Headphones,
   Wallet,
@@ -83,6 +85,8 @@ export function Sidebar() {
     { href: '/modification-ipe', label: 'Modification IPE', icon: <FileSignature className="h-4 w-4 shrink-0" />, route: '/modification-ipe' },
     { href: '/jamb', label: 'JAMB Services', icon: <GraduationCap className="h-4 w-4 shrink-0" />, route: '/jamb' },
     { href: '/correction', label: 'Data Correction', icon: <FileEdit className="h-4 w-4 shrink-0" />, route: '/correction' },
+    { href: '/enrollment', label: 'NIN Enrollment', icon: <UserPlus className="h-4 w-4 shrink-0" />, route: '/enrollment' },
+    { href: '/bulk-sms', label: 'Bulk SMS', icon: <MessageSquare className="h-4 w-4 shrink-0" />, route: '/bulk-sms' },
     { href: '/delink', label: 'Self Service Delink', icon: <Unlink className="h-4 w-4 shrink-0" />, route: '/delink' },
     { href: '/developer/documentation/', label: 'Developer API', icon: <CodeXml className="h-4 w-4 shrink-0" />, route: '/developer' },
   ];

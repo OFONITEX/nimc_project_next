@@ -18,7 +18,7 @@ console.log('=== Pre-Flight Syntax & Type Verification ===\n');
 
 // 1. Worker Syntax Check
 if (fs.existsSync(WORKER_INDEX)) {
-  process.stdout.write('[Check 1/2] Verifying Cloudflare Worker (src/index.js)... ');
+  process.stdout.write('[Check 1/3] Verifying Cloudflare Worker (src/index.js)... ');
   try {
     execSync(`node -c "${WORKER_INDEX}"`, { stdio: 'pipe' });
     console.log('PASSED (0 syntax errors)');
@@ -28,11 +28,11 @@ if (fs.existsSync(WORKER_INDEX)) {
     hasErrors = true;
   }
 } else {
-  console.log('[Check 1/2] Worker file not found, skipping.');
+  console.log('[Check 1/3] Worker file not found, skipping.');
 }
 
 // 2. TypeScript Check
-process.stdout.write('[Check 2/2] Checking Next.js TypeScript definitions... ');
+process.stdout.write('[Check 2/3] Checking Next.js TypeScript definitions... ');
 try {
   const tscBin = path.join(NEXT_DIR, 'node_modules/typescript/bin/tsc');
   if (fs.existsSync(tscBin)) {
@@ -44,6 +44,26 @@ try {
 } catch (err) {
   console.log('FAILED!');
   console.error(err.stdout ? err.stdout.toString() : (err.stderr ? err.stderr.toString() : err.message));
+  hasErrors = true;
+}
+
+// 3. Protected Portal Guardrails Check
+const guardScript = path.join(NEXT_DIR, 'scripts', 'verify-guardrails.js');
+process.stdout.write('[Check 3/3] Verifying protected portal guardrails... ');
+try {
+  if (fs.existsSync(guardScript)) {
+    const out = execSync(`node "${guardScript}"`, { cwd: NEXT_DIR, stdio: 'pipe' });
+    console.log('PASSED');
+    const text = out ? out.toString() : '';
+    text.split(/\r?\n/).filter((l) => l.includes('[GUARDRAIL OPEN]') || l.includes('[WARN]')).forEach((l) => console.log('  ' + l.trim()));
+  } else {
+    console.log('FAILED! Missing scripts/verify-guardrails.js');
+    hasErrors = true;
+  }
+} catch (err) {
+  console.log('FAILED!');
+  console.error(err.stdout ? err.stdout.toString() : '');
+  console.error(err.stderr ? err.stderr.toString() : err.message);
   hasErrors = true;
 }
 

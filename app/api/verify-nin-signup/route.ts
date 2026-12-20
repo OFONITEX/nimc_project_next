@@ -1,3 +1,4 @@
+// [GUARDRAIL: verification_status_api] — Locked by guardrails.manifest.json. Run `npm run guardrails:open -- verification_status_api` before editing.
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServer } from '@/lib/supabase/server';
 
@@ -43,7 +44,7 @@ export async function POST(request: NextRequest) {
     }
 
     // 2. Query the NIMC / AgeVerify Identity Verification Gateway
-    const ageApiKey = process.env.AGE_VERIFY_API_KEY || 'av_live_68735df178f2441999252efebf0fdfcf';
+    const ageApiKey = process.env.AGE_VERIFY_API_KEY || '';
     let gatewaySuccess = false;
     let gatewayCitizenData: any = null;
     let gatewayErrorMsg = '';

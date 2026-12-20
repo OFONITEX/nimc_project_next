@@ -1,4 +1,5 @@
 'use client';
+// [GUARDRAIL: verification_slips_pdf] — Locked by guardrails.manifest.json. Run `npm run guardrails:open -- verification_slips_pdf` before editing.
 
 import * as React from 'react';
 import QRCode from 'qrcode';

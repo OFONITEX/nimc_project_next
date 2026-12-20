@@ -1,5 +1,9 @@
 /**
  * lib/clientSlipGenerator.ts
+ * [PROTECTED / LOCKED — guarded by scripts/verify-slip-layout.js]
+ * Do NOT modify [data-mnv-client-slip-root], <p> 1em margins, Premium/Standard coordinates,
+ * OCR-B 10 BT font waits, or scale: 3 unless explicitly instructed by the user.
+ *
  * Authentic Client-Side PDF Slip Generator for NIMC Personalization & Verification.
  * Reproduces the exact client-side slips from AgeVerify's personalization result panel:
  *   - PREMIUM SLIP: Authentic Improved Digital NIN Slip (using /slip/p111.png)
@@ -402,70 +406,70 @@ async function buildAgeVerifySlipHtml(
     const bgSrc = await getBase64ImageSrc('/slip/p111.png');
 
     return `
-      <div id="pdf-wrapper" style="width: 210mm; margin: 0 auto; background: #fff;">
-        <div class="slip-container" style="width: 210mm; height: 297mm; margin: 0 auto; position: relative; overflow: hidden; background: #fff; font-family: 'Helvetica', Arial, sans-serif;">
+      <div id="pdf-wrapper" style="width: 210mm; margin: 0 auto; background: #fff; font-family: 'Helvetica', sans-serif; line-height: normal; color: #000;">
+        <div class="slip-container" style="width: 210mm; height: 297mm; margin: 0 auto; position: relative; overflow: hidden; background: #fff; font-family: 'Helvetica', sans-serif; line-height: normal;">
           <!-- Authentic Background Template p111.png -->
           <img
             src="${bgSrc}"
             alt="Premium Slip"
             class="background-image"
-            style="width: 100%; position: absolute; top: 0; left: 0; z-index: 1; display: block;"
+            style="width: 100%; top: 0; left: 0; z-index: 1; display: block;"
           />
 
-          <!-- Photo Container -->
-          <div class="photo-container" style="position: absolute; top: 226px; left: 235px; width: 93px; height: 124px; z-index: 2; overflow: hidden; background: #cbd5e1; border: 1px solid #94a3b8;">
+          <!-- Photo Container (exact AgeVerify placement: top 252px, 85x100) -->
+          <div class="photo-container" style="position: absolute; top: 252px; left: 477px; transform: translateX(-240px); width: 85px; height: 100px; z-index: 2; overflow: hidden;">
             ${photoTag}
           </div>
 
           <!-- Barcode / QR Code Container -->
-          <div class="barcode-container" style="position: absolute; top: 206px; left: 518px; width: 110px; height: 110px; z-index: 2;">
-            ${qrCodeDataUrl ? `<img src="${qrCodeDataUrl}" style="width: 100%; height: 100%; display: block;" alt="QR" />` : ''}
+          <div class="barcode-container text-field" style="position: absolute; top: 205px; left: 53%; transform: translateX(100px); width: 110px; height: 110px; z-index: 2;">
+            ${qrCodeDataUrl ? `<img src="${qrCodeDataUrl}" style="width: 100%; height: 100%; object-fit: cover; display: block;" alt="QR" />` : ''}
           </div>
 
-          <!-- Surname (NOM) - Shifted 3 taps up -->
-          <div class="lastname text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 13px; top: 260px; left: 335px; text-transform: uppercase; letter-spacing: 0.5px; z-index: 2; margin: 0; line-height: 1.1; color: #000;">
-            <p style="margin: 0;">${lastName}</p>
+          <!-- Surname (NOM) -->
+          <div class="lastname text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 550; font-size: 12px; top: 250px; left: 413px; transform: translateX(-80px); text-transform: uppercase; z-index: 2; line-height: normal; color: #000;">
+            <p style="margin: 1em 0; line-height: normal;">${lastName}</p>
           </div>
 
-          <!-- Given Names (PRENOMS) - Shifted 3 taps up -->
-          <div class="firstname text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 13px; top: 298px; left: 335px; text-transform: uppercase; letter-spacing: 0.5px; z-index: 2; margin: 0; line-height: 1.1; color: #000;">
-            <p style="margin: 0;">${givenNames}</p>
+          <!-- Given Names (PRENOMS) -->
+          <div class="firstname text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 550; font-size: 12px; top: 288px; left: 413px; transform: translateX(-80px); text-transform: uppercase; z-index: 2; line-height: normal; color: #000;">
+            <p style="margin: 1em 0; line-height: normal;">${givenNames}</p>
           </div>
 
-          <!-- Date of Birth - Shifted 3 taps up -->
-          <div class="dob text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 13px; top: 337px; left: 335px; letter-spacing: 0.5px; z-index: 2; margin: 0; line-height: 1.1; color: #000;">
-            <p style="margin: 0;">${dob}</p>
+          <!-- Date of Birth -->
+          <div class="dob text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 550; font-size: 12px; top: 326px; left: 413px; transform: translateX(-80px); z-index: 2; line-height: normal; color: #000;">
+            <p style="margin: 1em 0; line-height: normal;">${dob}</p>
           </div>
 
-          <!-- Sex / Sexe - Shifted 3 taps up, strictly mapped to M / F -->
-          <div class="gender text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 13px; top: 337px; left: 452px; letter-spacing: 0.5px; z-index: 2; margin: 0; line-height: 1.1; color: #000;">
-            <p style="margin: 0;">${gender}</p>
+          <!-- Sex / Sexe -->
+          <div class="gender text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 550; font-size: 12px; top: 326px; left: 52.5%; transform: translateX(30px); z-index: 2; line-height: normal; color: #000;">
+            <p style="margin: 1em 0; line-height: normal;">${gender === '-' || gender === '—' ? '' : gender}</p>
           </div>
 
-          <!-- Issue Date - Shifted 3 taps up -->
-          <div class="issue-date text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 12px; top: 367px; left: 532px; letter-spacing: 0.5px; text-transform: uppercase; z-index: 2; margin: 0; line-height: 1.1; color: #000;">
-            <p style="margin: 0;">${issueDate}</p>
+          <!-- Issue Date -->
+          <div class="issue-date text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 15px; top: 345px; left: 48.5%; transform: translateX(150px); text-transform: uppercase; z-index: 2; line-height: normal; color: #000;">
+            <p style="margin: 1em 0; line-height: normal;">${issueDate}</p>
           </div>
 
-          <!-- Spaced NIN (Large OCR-B Digits inside white bottom band) - Shifted 3 taps up -->
-          <div class="nin" style="position: absolute; top: 402px; left: 215px; width: 426px; text-align: center; z-index: 2;">
-            <p id="formatted-text" style="margin: 0; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-size: 38px; font-weight: 400; color: #000; letter-spacing: 3.5px; white-space: nowrap;">
+          <!-- Spaced NIN (Large OCR-B Digits inside white bottom band) -->
+          <div class="nin" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 9px; top: 367px; left: 51%; transform: translateX(-120px); z-index: 2; line-height: normal;">
+            <p id="formatted-text" style="margin: 1em 0; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-size: 35px; font-weight: 400; color: #000; letter-spacing: 0; white-space: nowrap; line-height: normal;">
               ${spacedNin}
             </p>
           </div>
 
-          <!-- Diagonal Security Watermark NIN Repetitions -->
-          <div class="r1" style="position: absolute; font-family: 'OCR-B 10 BT', monospace; font-weight: 500; font-size: 12px; top: 335px; left: 242px; padding: 10px; border-radius: 5px; transform: rotate(-32deg); color: #78716c; z-index: 2;">
-            <p style="margin: 0;">${rawNin}</p>
+          <!-- Watermark NIN Repetitions (exact AgeVerify positions) -->
+          <div class="r1" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 500; font-size: 12px; top: 325px; left: 239px; padding: 10px; border-radius: 5px; transform: rotate(-32deg); color: #858882; z-index: 2; line-height: normal;">
+            <p style="margin: 1em 0; line-height: normal;">${rawNin}</p>
           </div>
-          <div class="r2" style="position: absolute; font-family: 'OCR-B 10 BT', monospace; font-weight: 500; font-size: 12px; top: 365px; left: 225px; padding: 10px; border-radius: 5px; transform: rotate(-34deg); color: #78716c; z-index: 2;">
-            <p style="margin: 0;">${rawNin}</p>
+          <div class="r2" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 500; font-size: 12px; top: 365px; left: 225px; padding: 10px; border-radius: 5px; transform: rotate(-34deg); color: #858882; z-index: 2; line-height: normal;">
+            <p style="margin: 1em 0; line-height: normal;">${rawNin}</p>
           </div>
-          <div class="r3" style="position: absolute; font-family: 'OCR-B 10 BT', monospace; font-weight: 500; font-size: 12px; top: 365px; right: 215px; padding: 10px; border-radius: 5px; transform: rotate(39deg); color: #cbd5e1; z-index: 2;">
-            <p style="margin: 0;">${rawNin}</p>
+          <div class="r3" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 500; font-size: 12px; top: 379px; right: 168px; padding: 10px; border-radius: 5px; transform: rotate(39deg); color: #858882; z-index: 2; line-height: normal;">
+            <p style="margin: 1em 0; line-height: normal;">${rawNin}</p>
           </div>
-          <div class="r4" style="position: absolute; font-family: 'OCR-B 10 BT', monospace; font-weight: 500; font-size: 12px; top: 210px; right: 235px; padding: 10px; border-radius: 5px; color: #cbd5e1; transform: scale(-1, 1); z-index: 2;">
-            <p style="margin: 0;">${rawNin}</p>
+          <div class="r4" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 500; font-size: 12px; top: 305px; right: 167px; padding: 10px; border-radius: 5px; color: #858882; z-index: 2; line-height: normal;">
+            <p style="margin: 1em 0; line-height: normal;">${rawNin}</p>
           </div>
         </div>
       </div>
@@ -477,83 +481,70 @@ async function buildAgeVerifySlipHtml(
   const bgSrc = await getBase64ImageSrc('/slip/p2.png');
 
   return `
-    <div id="pdf-wrapper" style="width: 210mm; margin: 0 auto; background: #fff;">
-      <div class="slip-container" style="width: 210mm; height: 297mm; margin: 0 auto; position: relative; overflow: hidden; background: #fff; font-family: 'Helvetica', Arial, sans-serif;">
+    <div id="pdf-wrapper" style="width: 210mm; margin: 0 auto; background: #fff; font-family: 'Helvetica', sans-serif; line-height: normal; color: #000;">
+      <div class="slip-container" style="width: 210mm; height: 297mm; margin: 0 auto; position: relative; overflow: hidden; background: #fff; font-family: 'Helvetica', sans-serif; line-height: normal;">
         <!-- Background Image -->
         <img
           src="${bgSrc}"
           alt="Standard Slip"
           class="background-image"
-          style="width: 100%; position: absolute; top: 0; left: 0; z-index: 1; display: block;"
+          style="width: 100%; top: 0; left: 0; z-index: 1; display: block;"
         />
 
-        <!-- Heading: Federal Republic of Nigeria / NIN SLIP -->
-        <div class="heading text-field" style="position: absolute; top: 200px; left: 50%; transform: translateX(-50%); z-index: 2; text-align: center; width: 420px;">
-          <div style="font-family: Arial, Helvetica, sans-serif; font-weight: 800; font-size: 13px; color: #008751; line-height: 1.15; letter-spacing: 0.4px; text-transform: uppercase;">
-            FEDERAL REPUBLIC OF NIGERIA
-          </div>
-          <div style="font-family: Arial, Helvetica, sans-serif; font-weight: 900; font-size: 14px; color: #000000; line-height: 1.15; letter-spacing: 0.6px; text-transform: uppercase; margin-top: 2px;">
-            NIN SLIP
-          </div>
-        </div>
-
         <!-- Photo Container -->
-        <div class="photo-container" style="position: absolute; top: 252px; left: 465px; transform: translateX(-240px); width: 100px; height: 123px; z-index: 2; overflow: hidden; background: #cbd5e1; border: 1px solid #94a3b8;">
+        <div class="photo-container" style="position: absolute; top: 252px; left: 465px; transform: translateX(-240px); width: 100px; height: 123px; z-index: 2; overflow: hidden;">
           ${photoTag}
         </div>
 
-        <!-- Barcode / QR Code Container with NGA -->
-        <div class="barcode-container text-field" style="position: absolute; top: 235px; left: 50%; transform: translateX(100px); width: 110px; text-align: center; z-index: 2;">
-          <div style="font-family: Arial, Helvetica, sans-serif; font-weight: 800; font-size: 13px; letter-spacing: 3px; color: #000; margin-bottom: 2px;">NGA</div>
-          <div style="width: 105px; height: 105px; margin: 0 auto;">
-            ${qrCodeDataUrl ? `<img src="${qrCodeDataUrl}" style="width: 100%; height: 100%; display: block;" alt="QR" />` : ''}
-          </div>
+        <!-- Barcode / QR Code Container -->
+        <div class="barcode-container text-field" style="position: absolute; top: 245px; left: 50%; transform: translateX(100px); width: 110px; height: 110px; z-index: 2;">
+          ${qrCodeDataUrl ? `<img src="${qrCodeDataUrl}" style="width: 100%; height: 100%; object-fit: cover; display: block;" alt="QR" />` : ''}
         </div>
 
         <!-- Lastname (Surname) -->
-        <div class="lastname text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 12px; top: 250px; left: 410px; transform: translateX(-80px); z-index: 2; color: #000;">
-          <p style="margin: 0; text-transform: uppercase;">${lastName}</p>
+        <div class="lastname text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 12px; top: 250px; left: 410px; transform: translateX(-80px); z-index: 2; color: #000; line-height: normal;">
+          <p style="margin: 1em 0; text-transform: uppercase; line-height: normal;">${lastName}</p>
         </div>
 
         <!-- Firstname & Middlename -->
-        <div class="firstname text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 12px; top: 288px; left: 410px; transform: translateX(-80px); z-index: 2; color: #000;">
-          <p style="margin: 0; text-transform: uppercase;">${givenNames}</p>
+        <div class="firstname text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 12px; top: 288px; left: 410px; transform: translateX(-80px); z-index: 2; color: #000; line-height: normal;">
+          <p style="margin: 1em 0; text-transform: uppercase; line-height: normal;">${givenNames}</p>
         </div>
 
         <!-- Date of Birth -->
-        <div class="dob text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 12px; top: 327px; left: 410px; transform: translateX(-80px); z-index: 2; color: #000;">
-          <p style="margin: 0;">${dob}</p>
+        <div class="dob text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 12px; top: 327px; left: 410px; transform: translateX(-80px); z-index: 2; color: #000; line-height: normal;">
+          <p style="margin: 1em 0; line-height: normal;">${dob}</p>
         </div>
 
         <!-- Spaced NIN (Large OCR-B) -->
-        <div class="nin" style="position: absolute; top: 358px; left: 51%; transform: translateX(-120px); z-index: 2;">
-          <p id="formatted-text" style="margin: 0; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-size: 35px; letter-spacing: 0; white-space: nowrap; font-weight: 400; color: #111;">
+        <div class="nin" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 9px; top: 358px; left: 51%; transform: translateX(-120px); z-index: 2; line-height: normal;">
+          <p id="formatted-text" style="margin: 1em 0; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-size: 35px; letter-spacing: 0; white-space: nowrap; font-weight: 400; color: #000; line-height: normal;">
             ${spacedNin}
           </p>
         </div>
 
         <!-- Gender -->
-        <div class="gender text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 12px; top: 480px; left: 50%; transform: translateX(30px); z-index: 2; color: #000;">
-          <p style="margin: 0;">${gender || ''}</p>
+        <div class="gender text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 12px; top: 480px; left: 50%; transform: translateX(30px); z-index: 2; color: #000; line-height: normal;">
+          <p style="margin: 1em 0; line-height: normal;">${gender === '-' || gender === '—' ? '' : gender}</p>
         </div>
 
         <!-- Issue Date -->
-        <div class="issue-date text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 9px; top: 510px; left: 50%; transform: translateX(150px); z-index: 2; color: #000;">
-          <p style="margin: 0;">${issueDate}</p>
+        <div class="issue-date text-field" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 700; font-size: 9px; top: 510px; left: 50%; transform: translateX(150px); z-index: 2; color: #000; line-height: normal;">
+          <p style="margin: 1em 0; line-height: normal;">${issueDate}</p>
         </div>
 
-        <!-- Diagonal Watermarks -->
-        <div class="r1" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 500; font-size: 12px; top: 339px; left: 242px; padding: 10px; border-radius: 5px; transform: rotate(-32deg); color: #858882; z-index: 2;">
-          <p style="margin: 0;">${rawNin}</p>
+        <!-- Watermarks -->
+        <div class="r1" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 500; font-size: 12px; top: 339px; left: 242px; padding: 10px; border-radius: 5px; transform: rotate(-32deg); color: #858882; z-index: 2; line-height: normal;">
+          <p style="margin: 1em 0; line-height: normal;">${rawNin}</p>
         </div>
-        <div class="r2" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 500; font-size: 12px; top: 365px; left: 225px; padding: 10px; border-radius: 5px; transform: rotate(-34deg); color: #858882; z-index: 2;">
-          <p style="margin: 0;">${rawNin}</p>
+        <div class="r2" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 500; font-size: 12px; top: 365px; left: 225px; padding: 10px; border-radius: 5px; transform: rotate(-34deg); color: #858882; z-index: 2; line-height: normal;">
+          <p style="margin: 1em 0; line-height: normal;">${rawNin}</p>
         </div>
-        <div class="r3" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 500; font-size: 12px; top: 370px; right: 162px; padding: 10px; border-radius: 5px; transform: rotate(39deg); color: #D3D3D3; z-index: 2;">
-          <p style="margin: 0;">${rawNin}</p>
+        <div class="r3" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 500; font-size: 12px; top: 370px; right: 162px; padding: 10px; border-radius: 5px; transform: rotate(39deg); color: #D3D3D3; z-index: 2; line-height: normal;">
+          <p style="margin: 1em 0; line-height: normal;">${rawNin}</p>
         </div>
-        <div class="r4" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 500; font-size: 12px; top: 210px; right: 185px; padding: 10px; border-radius: 5px; color: #D3D3D3; transform: scale(-1, 1); z-index: 2;">
-          <p style="margin: 0;">${rawNin}</p>
+        <div class="r4" style="position: absolute; font-family: 'OCR-B 10 BT', monospace, sans-serif; font-weight: 500; font-size: 12px; top: 210px; right: 185px; padding: 10px; border-radius: 5px; color: #D3D3D3; transform: scale(-1, 1); z-index: 2; line-height: normal;">
+          <p style="margin: 1em 0; line-height: normal;">${rawNin}</p>
         </div>
       </div>
     </div>
@@ -608,7 +599,10 @@ export async function generateClientSideSlipPdf(options: GenerateSlipOptions): P
   // 1. Build the HTML string
   const slipHtml = await buildAgeVerifySlipHtml(citizen, slipType);
 
-  // 2. Create offscreen container
+  // 2. Create offscreen container isolated from Tailwind Preflight resets.
+  // Scoped via [data-mnv-client-slip-root] on #pdf-wrapper itself so rules KEEP matching
+  // after html2pdf.js clones targetEl into document.body > .html2pdf__overlay > .html2pdf__container.
+  const clientMountId = 'mnv-client-slip-' + Date.now();
   const wrapper = document.createElement('div');
   wrapper.id = 'client-slip-render-container';
   wrapper.style.position = 'fixed';
@@ -616,14 +610,72 @@ export async function generateClientSideSlipPdf(options: GenerateSlipOptions): P
   wrapper.style.top = '0';
   wrapper.style.width = '210mm';
   wrapper.style.background = '#ffffff';
+  wrapper.style.color = '#000000';
+  wrapper.style.fontFamily = "'Helvetica', sans-serif";
+  wrapper.style.fontSize = '16px';
+  wrapper.style.fontWeight = '400';
+  wrapper.style.letterSpacing = 'normal';
+  wrapper.style.lineHeight = 'normal';
+  wrapper.style.textAlign = 'left';
   wrapper.style.zIndex = '-9999';
-  wrapper.innerHTML = slipHtml;
+  wrapper.innerHTML = `<style>
+    [data-mnv-client-slip-root="${clientMountId}"] {
+      font-family: 'Helvetica', Arial, sans-serif;
+      font-size: 16px;
+      font-weight: 400;
+      letter-spacing: normal;
+      line-height: normal;
+      color: #000000;
+      text-align: left;
+    }
+    [data-mnv-client-slip-root="${clientMountId}"],
+    [data-mnv-client-slip-root="${clientMountId}"] *,
+    [data-mnv-client-slip-root="${clientMountId}"] *::before,
+    [data-mnv-client-slip-root="${clientMountId}"] *::after {
+      box-sizing: content-box;
+      line-height: normal;
+    }
+    [data-mnv-client-slip-root="${clientMountId}"] p {
+      display: block;
+      margin-top: 1em;
+      margin-bottom: 1em;
+      margin-left: 0;
+      margin-right: 0;
+      line-height: normal;
+    }
+    [data-mnv-client-slip-root="${clientMountId}"] img {
+      display: block;
+      max-width: none;
+    }
+  </style>${slipHtml}`;
   document.body.appendChild(wrapper);
 
-  // Allow browser time to render fonts and image elements
-  await new Promise((r) => setTimeout(r, 250));
-
   const targetEl = (wrapper.querySelector('#pdf-wrapper') as HTMLElement) || wrapper;
+  targetEl.setAttribute('data-mnv-client-slip-root', clientMountId);
+  targetEl.style.fontFamily = "'Helvetica', Arial, sans-serif";
+  targetEl.style.fontSize = '16px';
+  targetEl.style.fontWeight = '400';
+  targetEl.style.letterSpacing = 'normal';
+  targetEl.style.lineHeight = 'normal';
+  targetEl.style.textAlign = 'left';
+  targetEl.style.color = '#000000';
+
+  // Wait for OCR-B font & images before capturing
+  try {
+    if ((document as any).fonts) {
+      await Promise.race([
+        Promise.all([
+          (document as any).fonts.load('400 35px "OCR-B 10 BT"'),
+          (document as any).fonts.load('700 12px "OCR-B 10 BT"'),
+          (document as any).fonts.ready,
+        ]),
+        new Promise((r) => setTimeout(r, 2500)),
+      ]);
+    }
+  } catch {}
+
+  // Allow browser time to settle layout metrics
+  await new Promise((r) => setTimeout(r, 250));
 
   onStatusChange?.('Compiling authentic vector PDF...');
 

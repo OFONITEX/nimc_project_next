@@ -1,3 +1,4 @@
+// [GUARDRAIL: ipe_status_api] — Locked by guardrails.manifest.json. Run `npm run guardrails:open -- ipe_status_api` before editing.
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser, getSupabaseServer } from '@/lib/supabase/server';
 
@@ -38,7 +39,7 @@ export async function POST(request: NextRequest) {
     }
 
     // 2. Call Upstream Status API
-    const ageApiKey = process.env.AGE_VERIFY_API_KEY || 'av_live_68735df178f2441999252efebf0fdfcf';
+    const ageApiKey = process.env.AGE_VERIFY_API_KEY || '';
     const targetEndpoint = 'https://ageverify.com.ng/api/v1/modification_ipe_status.php';
 
     let upstreamResJson: any = null;

@@ -1,4 +1,5 @@
 'use client';
+// [GUARDRAIL: validation_status_api] — Locked by guardrails.manifest.json. Run `npm run guardrails:open -- validation_status_api` before editing.
 
 import * as React from 'react';
 import { Eye, Loader2, RefreshCw } from 'lucide-react';

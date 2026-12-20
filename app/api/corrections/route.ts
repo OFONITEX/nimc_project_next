@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser, getDevAdminToken, getSupabaseServer } from '@/lib/supabase/server';
-import { deductUserWallet, resolveOrProvisionUserRecord } from '@/lib/supabase/wallet';
+import { deductUserWallet, refundUserWallet, resolveOrProvisionUserRecord } from '@/lib/supabase/wallet';
 import {
   DataCorrectionFormPayload,
   getCorrectionPriceForRole,
   getCorrectionSession,
+  isValid11DigitPhone,
+  isValidAlphabetFullName,
+  isValidAlphabetSingleName,
+  isValidStrictEmail,
   usesQuickCorrectionFields,
 } from '@/lib/dataCorrectionConfig';
 
@@ -126,15 +130,45 @@ export async function POST(request: NextRequest) {
     const isQuickMode = usesQuickCorrectionFields(sessionDef.id);
 
     if (!isQuickMode) {
-      if (!String(personal.surname || '').trim() || !String(personal.firstName || '').trim()) {
+      if (!isValidAlphabetSingleName(String(personal.surname || '')) || !isValidAlphabetSingleName(String(personal.firstName || ''))) {
         return NextResponse.json(
-          { success: false, error: 'Applicant Surname and First Name are required.' },
+          { success: false, error: 'Applicant Surname and First Name are required and must contain only alphabets (A-Z).' },
           { status: 400 }
         );
       }
-      if (!String(personal.phoneNumber || '').trim()) {
+      if (String(personal.middleName || '').trim() && !isValidAlphabetSingleName(String(personal.middleName || ''))) {
         return NextResponse.json(
-          { success: false, error: 'Applicant Phone Number is required.' },
+          { success: false, error: 'Applicant Middle Name must contain only alphabets (A-Z).' },
+          { status: 400 }
+        );
+      }
+      if (!isValid11DigitPhone(String(personal.phoneNumber || ''))) {
+        return NextResponse.json(
+          { success: false, error: 'Applicant Phone Number must be exactly 11 numeric digits (0-9).' },
+          { status: 400 }
+        );
+      }
+      if (!String(personal.state || '').trim() || !String(personal.lga || '').trim() || !String(personal.stateOfOrigin || '').trim() || !String(personal.lgaOfOrigin || '').trim()) {
+        return NextResponse.json(
+          { success: false, error: 'Please select State/FCT and L.G.A for Personal Data and Origin.' },
+          { status: 400 }
+        );
+      }
+      if (!isValidAlphabetSingleName(String(father.firstName || '')) || !isValidAlphabetSingleName(String(father.surname || ''))) {
+        return NextResponse.json(
+          { success: false, error: "Father's First Name and Surname must contain only alphabets (A-Z)." },
+          { status: 400 }
+        );
+      }
+      if (!isValidAlphabetSingleName(String(mother.firstName || '')) || !isValidAlphabetSingleName(String(mother.surname || ''))) {
+        return NextResponse.json(
+          { success: false, error: "Mother's First Name and Surname must contain only alphabets (A-Z)." },
+          { status: 400 }
+        );
+      }
+      if (String(mother.middleName || '').trim() && !isValidAlphabetSingleName(String(mother.middleName || ''))) {
+        return NextResponse.json(
+          { success: false, error: "Mother's Middle Name must contain only alphabets (A-Z)." },
           { status: 400 }
         );
       }
@@ -171,15 +205,15 @@ export async function POST(request: NextRequest) {
       const newEmail = String(correction.newEmail || '').trim();
       const emailPassword = String(correction.emailPassword || '');
 
-      if (sessionDef.id === 'name' && !String(correction.newName || '').trim()) {
+      if (sessionDef.id === 'name' && !isValidAlphabetFullName(String(correction.newName || ''))) {
         return NextResponse.json(
-          { success: false, error: 'New Name is required.' },
+          { success: false, error: 'New Name must contain only alphabets (A-Z).' },
           { status: 400 }
         );
       }
-      if (sessionDef.id === 'phone' && !String(correction.newPhone || '').trim()) {
+      if (sessionDef.id === 'phone' && !isValid11DigitPhone(String(correction.newPhone || ''))) {
         return NextResponse.json(
-          { success: false, error: 'New Phone Number is required.' },
+          { success: false, error: 'New Phone Number must be exactly 11 numeric digits (0-9).' },
           { status: 400 }
         );
       }
@@ -189,9 +223,9 @@ export async function POST(request: NextRequest) {
           { status: 400 }
         );
       }
-      if (!/^\S+@\S+\.\S+$/.test(newEmail)) {
+      if (!isValidStrictEmail(newEmail)) {
         return NextResponse.json(
-          { success: false, error: 'A valid New Email address is required.' },
+          { success: false, error: 'A valid email address with @ (e.g. @gmail.com or @yahoo.com) is required.' },
           { status: 400 }
         );
       }
@@ -372,6 +406,14 @@ export async function POST(request: NextRequest) {
       .maybeSingle();
 
     if (histErr) {
+      if (cost > 0) {
+        await refundUserWallet(
+          userRow.id,
+          cost,
+          `Rollback on failed ${sessionDef.label} save (${reference})`,
+          normalizedEmail
+        );
+      }
       return NextResponse.json(
         { success: false, error: histErr.message || 'Failed saving data correction request' },
         { status: 500 }

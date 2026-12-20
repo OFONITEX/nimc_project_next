@@ -1,0 +1,545 @@
+{
+  "version": 1,
+  "description": "Protected portal guardrails registry for myninverify.com. Run `npm run guardrails:open -- <section>` before intentional updates and `npm run guardrails:lock -- <section>` after verifying.",
+  "sections": {
+    "personalization_slip": {
+      "label": "Personalization Slip Layout & Assets",
+      "locked": true,
+      "files": [
+        {
+          "path": "lib/downloadSlipPdf.ts",
+          "requireSync": true,
+          "next": {
+            "size": 13092,
+            "sha256": "860702758d15d2e820454402fd3d8d041c969176c4cd0ed0051bf1533706da80"
+          },
+          "proj": {
+            "size": 13092,
+            "sha256": "860702758d15d2e820454402fd3d8d041c969176c4cd0ed0051bf1533706da80"
+          }
+        },
+        {
+          "path": "lib/clientSlipGenerator.ts",
+          "requireSync": true,
+          "next": {
+            "size": 33721,
+            "sha256": "0674a1d3a32b838d84b577a22f1f02e79d81b7a6b103bafcbe7d9b277c7c86a3"
+          },
+          "proj": {
+            "size": 33721,
+            "sha256": "0674a1d3a32b838d84b577a22f1f02e79d81b7a6b103bafcbe7d9b277c7c86a3"
+          }
+        },
+        {
+          "path": "public/slip/p111.png",
+          "requireSync": true,
+          "checkDist": true,
+          "next": {
+            "size": 1307070,
+            "sha256": "8b9b1c25bdba85d10eb4381865a7e9911578975e09fd15a60d60e6205e1c5d02"
+          },
+          "proj": {
+            "size": 1307070,
+            "sha256": "8b9b1c25bdba85d10eb4381865a7e9911578975e09fd15a60d60e6205e1c5d02"
+          }
+        },
+        {
+          "path": "public/slip/p2.png",
+          "requireSync": true,
+          "checkDist": true,
+          "next": {
+            "size": 504818,
+            "sha256": "99b33b97644cbd53fc9863205d2cff4fe166c85ad5c70de03c3eee62ddd62ea3"
+          },
+          "proj": {
+            "size": 504818,
+            "sha256": "99b33b97644cbd53fc9863205d2cff4fe166c85ad5c70de03c3eee62ddd62ea3"
+          }
+        },
+        {
+          "path": "public/slip/p3.png",
+          "requireSync": true,
+          "checkDist": true,
+          "next": {
+            "size": 104225,
+            "sha256": "35fc206660fa47328b7a90e4c7c32ca54949e353b6f294e2bad5cfaeb7c645c6"
+          },
+          "proj": {
+            "size": 104225,
+            "sha256": "35fc206660fa47328b7a90e4c7c32ca54949e353b6f294e2bad5cfaeb7c645c6"
+          }
+        }
+      ],
+      "workerBlocks": [],
+      "callerChecks": [
+        {
+          "path": "components/modules/personalization/PersonalizationPage.tsx",
+          "mustInclude": [
+            "downloadSlipDirectly("
+          ],
+          "mustNotMatchRegex": [
+            "generateClientSideSlipPdf\\s*\\("
+          ],
+          "reason": "Must route personalization slip downloads through downloadSlipDirectly"
+        },
+        {
+          "path": "components/modules/personalization/PersonalizationSlipCards.tsx",
+          "mustInclude": [
+            "downloadSlipDirectly("
+          ],
+          "mustNotMatchRegex": [
+            "generateClientSideSlipPdf\\s*\\("
+          ],
+          "reason": "Must route slip card downloads through downloadSlipDirectly"
+        },
+        {
+          "path": "components/ui/molecules/LiveStatusReportModal.tsx",
+          "mustInclude": [
+            "downloadSlipDirectly("
+          ],
+          "mustNotMatchRegex": [
+            "generateClientSideSlipPdf\\s*\\("
+          ],
+          "reason": "Must route modal slip downloads through downloadSlipDirectly"
+        }
+      ],
+      "invariants": [
+        {
+          "path": "lib/downloadSlipPdf.ts",
+          "mustInclude": [
+            "data-mnv-slip-root",
+            "[data-mnv-slip-root=\"",
+            "clonedWrapper.setAttribute('data-mnv-slip-root'",
+            "margin-top: 1em;",
+            "margin-bottom: 1em;",
+            "box-sizing: content-box;",
+            "line-height: normal;",
+            "max-width: none;",
+            "400 35px \"OCR-B 10 BT\"",
+            "700 12px \"OCR-B 10 BT\"",
+            "scale: 3"
+          ]
+        },
+        {
+          "path": "lib/clientSlipGenerator.ts",
+          "mustInclude": [
+            "data-mnv-client-slip-root",
+            "[data-mnv-client-slip-root=\"",
+            "targetEl.setAttribute('data-mnv-client-slip-root'",
+            "margin-top: 1em;",
+            "box-sizing: content-box;",
+            "400 35px \"OCR-B 10 BT\"",
+            "700 12px \"OCR-B 10 BT\"",
+            "scale: 3",
+            "top: 252px; left: 477px; transform: translateX(-240px); width: 85px; height: 100px;",
+            "top: 205px; left: 53%; transform: translateX(100px); width: 110px; height: 110px;",
+            "top: 250px; left: 413px; transform: translateX(-80px);",
+            "top: 288px; left: 413px; transform: translateX(-80px);",
+            "top: 326px; left: 413px; transform: translateX(-80px);",
+            "top: 345px; left: 48.5%; transform: translateX(150px);",
+            "top: 367px; left: 51%; transform: translateX(-120px);",
+            "font-size: 35px;",
+            "top: 245px; left: 50%; transform: translateX(100px); width: 110px; height: 110px;",
+            "top: 250px; left: 410px; transform: translateX(-80px);",
+            "top: 358px; left: 51%; transform: translateX(-120px);"
+          ],
+          "regexCount": {
+            "pattern": "margin:\\s*1em\\s+0;\\s*[^\"]*line-height:\\s*normal;",
+            "min": 14
+          }
+        },
+        {
+          "workspace": "proj",
+          "path": "src/index.js",
+          "mustInclude": [
+            "\"Content-Type\": \"text/html; charset=UTF-8\""
+          ]
+        }
+      ]
+    },
+    "verification_slips_pdf": {
+      "label": "Verification Client-Side PDF, API PDF Proxy & Other Slips",
+      "locked": true,
+      "files": [
+        {
+          "path": "components/modules/verify/VerifyResultCard.tsx",
+          "requireSync": true,
+          "next": {
+            "size": 87017,
+            "sha256": "47a69bd59c5da5a503a30502a64fe4b85d9e1de7035b36f8d594b8ac69a4ea7a"
+          },
+          "proj": {
+            "size": 87017,
+            "sha256": "47a69bd59c5da5a503a30502a64fe4b85d9e1de7035b36f8d594b8ac69a4ea7a"
+          }
+        },
+        {
+          "path": "components/modules/verify/VerifyNinPage.tsx",
+          "requireSync": false,
+          "next": {
+            "size": 16846,
+            "sha256": "c2d89a6790d2da4cc2ff3f567d7ab176681ba564a2090ca4acad518e88ca3d23"
+          },
+          "proj": {
+            "size": 16255,
+            "sha256": "659c8c9725a1ebec99423df999535cb9943ce0d2d66deb4fe1095a1342417fa0"
+          }
+        },
+        {
+          "path": "lib/coatOfArmsBase64.ts",
+          "requireSync": true,
+          "next": {
+            "size": 230384,
+            "sha256": "8a6b3e076619f279103b0cad6e7f0724643c02ec45872b86db5296b0b841981c"
+          },
+          "proj": {
+            "size": 230384,
+            "sha256": "8a6b3e076619f279103b0cad6e7f0724643c02ec45872b86db5296b0b841981c"
+          }
+        },
+        {
+          "path": "app/api/download-pdf/route.ts",
+          "requireSync": true,
+          "next": {
+            "size": 6610,
+            "sha256": "bf7254699a05b4808ec41d5f226add0aef94d7f47b6c87aff7ea7e360eb042fb"
+          },
+          "proj": {
+            "size": 6610,
+            "sha256": "bf7254699a05b4808ec41d5f226add0aef94d7f47b6c87aff7ea7e360eb042fb"
+          }
+        },
+        {
+          "path": "public/slip/p1.png",
+          "requireSync": true,
+          "checkDist": true,
+          "next": {
+            "size": 4607834,
+            "sha256": "807003a0f58585d457483b4de1513f6c5efe01a73eca24739369b05153d7070f"
+          },
+          "proj": {
+            "size": 4607834,
+            "sha256": "807003a0f58585d457483b4de1513f6c5efe01a73eca24739369b05153d7070f"
+          }
+        },
+        {
+          "path": "public/img/nigeria_coat_of_arms.png",
+          "requireSync": true,
+          "checkDist": true,
+          "next": {
+            "size": 172629,
+            "sha256": "054140c5b1fd93d3853b1d2102552bca23b4ca7f57220504efc3619968989b8e"
+          },
+          "proj": {
+            "size": 172629,
+            "sha256": "054140c5b1fd93d3853b1d2102552bca23b4ca7f57220504efc3619968989b8e"
+          }
+        },
+        {
+          "path": "public/nin_template.png",
+          "requireSync": true,
+          "checkDist": true,
+          "next": {
+            "size": 106644,
+            "sha256": "cede129e57c0b5ddf35d09e89311ec71d74f6123b73da140d710350075d7b2a3"
+          },
+          "proj": {
+            "size": 106644,
+            "sha256": "cede129e57c0b5ddf35d09e89311ec71d74f6123b73da140d710350075d7b2a3"
+          }
+        }
+      ],
+      "workerBlocks": [
+        {
+          "id": "v1_slips_download",
+          "bytes": 570,
+          "sha256": "8fe6c03fa7ffe29019dd941b582db9d4966ba26541ab1596afb9cae023d29a94"
+        },
+        {
+          "id": "download_pdf_slip",
+          "bytes": 7487,
+          "sha256": "38235da2e9d26cae5c4641f0ccbe7b04ab3850ccb3524b7cf5ff14d7f47bac29"
+        }
+      ],
+      "callerChecks": [],
+      "invariants": [
+        {
+          "path": "components/modules/verify/VerifyResultCard.tsx",
+          "mustInclude": [
+            "downloadElementAsPdf",
+            "handleDownloadSlip",
+            "hidden-slip-standard",
+            "hidden-slip-regular",
+            "hidden-slip-vnin",
+            "/api/download-pdf",
+            "COAT_OF_ARMS_BASE64"
+          ]
+        }
+      ]
+    },
+    "verification_status_api": {
+      "label": "Verification, Personalization & BVN Retrieval Status Endpoints",
+      "locked": true,
+      "files": [
+        {
+          "path": "app/api/verify/route.ts",
+          "requireSync": false,
+          "next": {
+            "size": 14059,
+            "sha256": "b6043350e2b99e212ab08115e1f8a73e0727aa912ddb44af3f4a856269388380"
+          },
+          "proj": {
+            "size": 11957,
+            "sha256": "e2bc60795045772de8a5b940f2d85a3e8ed1d616c3d98766d8cc66c76df874b0"
+          }
+        },
+        {
+          "path": "app/api/verify-nin-signup/route.ts",
+          "requireSync": true,
+          "next": {
+            "size": 5618,
+            "sha256": "e243d1c19c31b677c0ac379165476d189eb694bcb589e63abebeba9d60e82f74"
+          },
+          "proj": {
+            "size": 5618,
+            "sha256": "e243d1c19c31b677c0ac379165476d189eb694bcb589e63abebeba9d60e82f74"
+          }
+        },
+        {
+          "path": "app/api/personalization-status/route.ts",
+          "requireSync": false,
+          "next": {
+            "size": 14266,
+            "sha256": "c15559a200683d3999c18d44deac978813a814253c0e017cc6aa50a09dba4586"
+          },
+          "proj": {
+            "size": 11880,
+            "sha256": "9494189d896d4e86f9df45bfebb5e67fb2c54cb112fad13bb5f93e06c7980fd5"
+          }
+        },
+        {
+          "path": "app/api/bvn-retrieval-status/route.ts",
+          "requireSync": true,
+          "next": {
+            "size": 8853,
+            "sha256": "c234ddf0a3ab969e48b7dbcd24da5c2d82fa0a9fc8497a21b338c34e374162f9"
+          },
+          "proj": {
+            "size": 8853,
+            "sha256": "c234ddf0a3ab969e48b7dbcd24da5c2d82fa0a9fc8497a21b338c34e374162f9"
+          }
+        }
+      ],
+      "workerBlocks": [
+        {
+          "id": "v1_verify",
+          "bytes": 26980,
+          "sha256": "04079609c000e94548c1346771f538e793d6a6e60824d06432e243dc637d69e7"
+        },
+        {
+          "id": "v1_personalization_status",
+          "bytes": 2360,
+          "sha256": "d0395640b792bfd61ff9d51d3e405ad04bc72d953e9ddc19219ad84672ed7b8f"
+        },
+        {
+          "id": "personalization_status",
+          "bytes": 11223,
+          "sha256": "bac125758788b194acaa304c1f097d10da17de55a9334693bf49bb366d0fe1f7"
+        },
+        {
+          "id": "bvn_retrieval_status",
+          "bytes": 10217,
+          "sha256": "9ff07c59efdda243ebb429afa36c9fde7473764fe7c254a5d2713243ade4f84a"
+        },
+        {
+          "id": "verify_identity",
+          "bytes": 24628,
+          "sha256": "10bb70af19d6d09e80d81d5fd5f3a94c42413885bc2dd8b40ca6fb857471323d"
+        }
+      ],
+      "callerChecks": [],
+      "invariants": [
+        {
+          "path": "app/api/verify/route.ts",
+          "mustInclude": [
+            "export async function POST"
+          ]
+        },
+        {
+          "path": "app/api/personalization-status/route.ts",
+          "mustInclude": [
+            "export async function POST"
+          ]
+        },
+        {
+          "path": "app/api/bvn-retrieval-status/route.ts",
+          "mustInclude": [
+            "export async function POST"
+          ]
+        }
+      ]
+    },
+    "ipe_status_api": {
+      "label": "IPE & Modification IPE Status Endpoints",
+      "locked": true,
+      "files": [
+        {
+          "path": "app/api/ipe-status/route.ts",
+          "requireSync": false,
+          "next": {
+            "size": 9208,
+            "sha256": "22cfb0b6e88b2f3769a1a1785de2f8d9f755968c6ced3ac584b45e51affb8451"
+          },
+          "proj": {
+            "size": 11350,
+            "sha256": "8a6e7de108913bff55dec55b88d56c4d13a41bd47518b29016291a78eaa1f67d"
+          }
+        },
+        {
+          "path": "app/api/modification-ipe-status/route.ts",
+          "requireSync": true,
+          "next": {
+            "size": 3712,
+            "sha256": "3d35cb47159c10de3f5638cb2129db104fed60e12939baa44df36ae1193e0c3a"
+          },
+          "proj": {
+            "size": 3712,
+            "sha256": "3d35cb47159c10de3f5638cb2129db104fed60e12939baa44df36ae1193e0c3a"
+          }
+        },
+        {
+          "path": "lib/ipeReport.ts",
+          "requireSync": true,
+          "next": {
+            "size": 12525,
+            "sha256": "db9d3d92b7f2e7df1d1a93dcabb2b6deb59fdfdd2b90048e643505a941d5e6de"
+          },
+          "proj": {
+            "size": 12525,
+            "sha256": "db9d3d92b7f2e7df1d1a93dcabb2b6deb59fdfdd2b90048e643505a941d5e6de"
+          }
+        }
+      ],
+      "workerBlocks": [
+        {
+          "id": "v1_ipe_status",
+          "bytes": 2132,
+          "sha256": "4e517bd33bf0c015b767f0fe8de4aa91494e7134639f7763ab524213b639fa05"
+        },
+        {
+          "id": "modification_ipe_status",
+          "bytes": 6891,
+          "sha256": "b1700ada02e659228da2e65f87644dcbefa427f9b4c7768f4f47d774d2a969da"
+        },
+        {
+          "id": "ipe_status_helpers",
+          "bytes": 7387,
+          "sha256": "79301dda89e05253754e89b2f952c03ceda0fdfbad0a5a7368219f5ff110074b"
+        },
+        {
+          "id": "ipe_status",
+          "bytes": 16842,
+          "sha256": "e732626cbdd57293c59e0f870a8103f0a3cff8fad29522990550124c80b3b770"
+        }
+      ],
+      "callerChecks": [],
+      "invariants": [
+        {
+          "path": "lib/ipeReport.ts",
+          "mustInclude": [
+            "mapIpeProviderStatus",
+            "tidsMatch",
+            "isNoiseIpeReply",
+            "queryIpeProviderStatus"
+          ]
+        }
+      ]
+    },
+    "validation_status_api": {
+      "label": "NIN Validation V1 & V2 Status Endpoints",
+      "locked": true,
+      "files": [
+        {
+          "path": "app/api/validation-status/route.ts",
+          "requireSync": false,
+          "next": {
+            "size": 3804,
+            "sha256": "117feb074392114b700c5152368129baed027ef38bd618884d9295b398d3cebc"
+          }
+        },
+        {
+          "path": "app/api/validation/v2-status/route.ts",
+          "requireSync": false,
+          "next": {
+            "size": 3571,
+            "sha256": "10cf986b5365809de5117f332e6d97dfbd04703814544729e8762da9b26a06ff"
+          }
+        },
+        {
+          "path": "lib/validationReport.ts",
+          "requireSync": true,
+          "next": {
+            "size": 13459,
+            "sha256": "2a254bb86be17a7132611ffd20215f6d61d9816cf5135714624f0cc7474dd195"
+          },
+          "proj": {
+            "size": 13459,
+            "sha256": "2a254bb86be17a7132611ffd20215f6d61d9816cf5135714624f0cc7474dd195"
+          }
+        },
+        {
+          "path": "lib/validationServer.ts",
+          "requireSync": false,
+          "next": {
+            "size": 4705,
+            "sha256": "7426b8362e654cbe601534b0bad8e65d12f3f04ebd64397f940cd719070dce2d"
+          }
+        },
+        {
+          "path": "components/modules/validation/ValidationReportCards.tsx",
+          "requireSync": true,
+          "next": {
+            "size": 14069,
+            "sha256": "7a15a2f926548212a4e150bdd44a2294c07d605b6668c30ea948662611a09200"
+          },
+          "proj": {
+            "size": 14069,
+            "sha256": "7a15a2f926548212a4e150bdd44a2294c07d605b6668c30ea948662611a09200"
+          }
+        }
+      ],
+      "workerBlocks": [
+        {
+          "id": "v1_validation_status",
+          "bytes": 1913,
+          "sha256": "99473094deef29ccd8e9e583c25115f633a3ad4134663bfbde9251544a816791"
+        },
+        {
+          "id": "v1_validation_v2_status",
+          "bytes": 2441,
+          "sha256": "fe5ddfbbaeb58cc23ce4100c40a270bfce481994ecfc7158fcc860dd8e99866d"
+        },
+        {
+          "id": "validation_status",
+          "bytes": 1345,
+          "sha256": "7431c55ebdee758018cbcfc698b4b8a9368f810cc08a90d6f4b0a67cc9fd230c"
+        },
+        {
+          "id": "validation_v2_status",
+          "bytes": 1107,
+          "sha256": "d6d71ecc1902680bb0f3e354748e210cf50ab2a61f42fad274d55b594c8a43b1"
+        }
+      ],
+      "callerChecks": [],
+      "invariants": [
+        {
+          "path": "lib/validationReport.ts",
+          "mustInclude": [
+            "parseValidationGatewayPayload",
+            "formatValidationTypeLabel"
+          ]
+        }
+      ]
+    }
+  }
+}

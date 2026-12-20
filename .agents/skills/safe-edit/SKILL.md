@@ -60,11 +60,21 @@ Before adding or patching fields in Supabase (`verification_history`, `users`, e
 
 ---
 
-### Rule 3: PDF Slip Download vs. HTML Template Proxy
-Upstream slip downloads (`download_personalization_slip.php`) are **interactive HTML documents** containing client-side `html2pdf.js`:
-* **Do NOT force binary PDF headers**: Serving `Content-Type: application/pdf` with `Content-Disposition: attachment` on an HTML page causes corrupted, unopenable PDF files.
-* **Serve as `text/html; charset=UTF-8`**: Let the browser open the page in a new tab (`target="_blank"`), where `html2pdf.js` compiles the authentic vector PDF into the user's Downloads folder.
-* **Keep background assets same-origin**: Slip background images like `/slip/p111.png` must be accessible on `https://myninverify.com/slip/p111.png` with `Access-Control-Allow-Origin: *` to prevent `html2canvas` tainting.
+### Rule 3: Unlockable Portal Guardrails (`guardrails.manifest.json`)
+Critical endpoints, PDF/slip renderers, and template assets are protected by **5 independently lockable sections** in `guardrails.manifest.json`:
+1. `personalization_slip` — `lib/downloadSlipPdf.ts`, `lib/clientSlipGenerator.ts`, `public/slip/{p111,p2,p3}.png`, caller routing in `PersonalizationPage.tsx`, `PersonalizationSlipCards.tsx`, `LiveStatusReportModal.tsx`, and Worker `text/html; charset=UTF-8` check.
+2. `verification_slips_pdf` — `VerifyResultCard.tsx`, `VerifyNinPage.tsx`, `lib/coatOfArmsBase64.ts`, `app/api/download-pdf/route.ts`, `public/slip/p1.png`, `public/img/nigeria_coat_of_arms.png`, `public/nin_template.png`, and Worker blocks `v1_slips_download`, `download_pdf_slip`.
+3. `verification_status_api` — `app/api/{verify,verify-nin-signup,personalization-status,bvn-retrieval-status}/route.ts` and Worker blocks `v1_verify`, `v1_personalization_status`, `personalization_status`, `bvn_retrieval_status`, `verify_identity`.
+4. `ipe_status_api` — `app/api/{ipe-status,modification-ipe-status}/route.ts`, `lib/ipeReport.ts`, and Worker blocks `v1_ipe_status`, `modification_ipe_status`, `ipe_status_helpers`, `ipe_status`.
+5. `validation_status_api` — `app/api/validation-status/route.ts`, `app/api/validation/v2-status/route.ts`, `lib/{validationReport,validationServer}.ts`, `ValidationReportCards.tsx`, and Worker blocks `v1_validation_status`, `v1_validation_v2_status`, `validation_status`, `validation_v2_status`.
+
+* **MANDATORY PRE-EDIT ATTENTION GATE:** Before editing any file, asset, or Worker `@guardrail-start:<id>` block owned by a `LOCKED` section in `guardrails.manifest.json`, **STOP and draw the user's attention** to which section is locked, why it's protected, and ask for confirmation to open it.
+* **To inspect / open / re-lock a section:**
+  * Check state: `npm run guardrails:status`
+  * Open for updates: `npm run guardrails:open -- <section>`
+  * Re-seal after verifying: `npm run guardrails:lock -- <section>`
+* **HTML Slip Proxy Rule:** Do NOT force `Content-Type: application/pdf` on upstream HTML slip templates (`download_personalization_slip.php`); serve them as `text/html; charset=UTF-8` and keep background images same-origin.
+* **Automated build gate:** Both `package.json` `build` scripts and `verify-syntax.js` execute `scripts/verify-guardrails.js`, which hard-fails on any locked section change (while printing a `[GUARDRAIL OPEN]` reminder for intentionally unlocked sections). Unlisted areas (Data Correction, JAMB, Delink, Admin, Monnify) stay open.
 
 ---
 

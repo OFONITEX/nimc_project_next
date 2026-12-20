@@ -44,7 +44,7 @@ export function ServicesSection() {
     },
     {
       title: 'JAMB UTME Services',
-      desc: 'Direct profile code generation and candidate record validation for higher institution entrance examinations.',
+      desc: "Original Result Slip, Admission Letter, Change of Course/Institution, and O'Level Result Upload.",
       icon: <GraduationCap className="h-6 w-6 text-indigo-600" />,
       tag: 'EDUCATION',
       href: '/jamb',

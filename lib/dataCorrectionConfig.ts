@@ -15,6 +15,8 @@ export interface CorrectionSessionDefinition {
   sectionTitle: string;
   sectionSubtitle: string;
   serviceType: string;
+  processingBadge: string;
+  processingTimeNote: string;
   /** Pricing pending from administrator — set per role when ready */
   pricing: {
     admin: number | null;
@@ -33,7 +35,9 @@ export const CORRECTION_SESSIONS: CorrectionSessionDefinition[] = [
     sectionTitle: 'DATE OF BIRTH CORRECTION',
     sectionSubtitle: 'Provide the previous date of birth and your requested correct date of birth',
     serviceType: 'data_correction_dob_under_5',
-    pricing: { admin: null, agent: null, operator: null },
+    processingBadge: '3–5 days',
+    processingTimeNote: 'Note: Date of birth modification takes 3 to 5 days depending on NIMC network at the point of submission.',
+    pricing: { admin: 60000, agent: 60000, operator: 60000 },
   },
   {
     id: 'dob_above_5',
@@ -44,7 +48,9 @@ export const CORRECTION_SESSIONS: CorrectionSessionDefinition[] = [
     sectionTitle: 'DATE OF BIRTH CORRECTION (ABOVE 5 YEARS)',
     sectionSubtitle: 'Provide your current date of birth on file and target date of birth (difference > 5 years)',
     serviceType: 'data_correction_dob_above_5',
-    pricing: { admin: null, agent: null, operator: null },
+    processingBadge: '3–5 days',
+    processingTimeNote: 'Note: Date of birth modification takes 3 to 5 days depending on NIMC network at the point of submission.',
+    pricing: { admin: 80000, agent: 80000, operator: 80000 },
   },
   {
     id: 'name',
@@ -55,7 +61,9 @@ export const CORRECTION_SESSIONS: CorrectionSessionDefinition[] = [
     sectionTitle: 'NAME CORRECTION',
     sectionSubtitle: 'Provide the new name, a new email, and the email password for your NIN',
     serviceType: 'data_correction_name',
-    pricing: { admin: null, agent: null, operator: null },
+    processingBadge: '3 days',
+    processingTimeNote: 'Note: Name modification takes 3 days depending on NIMC network at the point of submission.',
+    pricing: { admin: 7500, agent: 7500, operator: 7500 },
   },
   {
     id: 'phone',
@@ -66,7 +74,9 @@ export const CORRECTION_SESSIONS: CorrectionSessionDefinition[] = [
     sectionTitle: 'PHONE NUMBER CORRECTION',
     sectionSubtitle: 'Provide the new phone number, a new email, and the email password',
     serviceType: 'data_correction_phone',
-    pricing: { admin: null, agent: null, operator: null },
+    processingBadge: '3 days',
+    processingTimeNote: 'Note: Phone number modification takes 3 days depending on NIMC network at the point of submission.',
+    pricing: { admin: 7500, agent: 7500, operator: 7500 },
   },
   {
     id: 'address',
@@ -77,7 +87,9 @@ export const CORRECTION_SESSIONS: CorrectionSessionDefinition[] = [
     sectionTitle: 'ADDRESS CORRECTION',
     sectionSubtitle: 'Provide the new address, a new email, and the email password',
     serviceType: 'data_correction_address',
-    pricing: { admin: null, agent: null, operator: null },
+    processingBadge: '3 days',
+    processingTimeNote: 'Note: Address modification takes 3 days.',
+    pricing: { admin: 7500, agent: 7500, operator: 7500 },
   },
   {
     id: 'lga_origin',
@@ -88,7 +100,9 @@ export const CORRECTION_SESSIONS: CorrectionSessionDefinition[] = [
     sectionTitle: 'LGA OF ORIGIN CORRECTION',
     sectionSubtitle: 'Provide your current State / LGA of Origin and the requested corrected origin',
     serviceType: 'data_correction_lga_origin',
-    pricing: { admin: null, agent: null, operator: null },
+    processingBadge: '3 days',
+    processingTimeNote: 'Note: Local government of origin modification takes 3 days.',
+    pricing: { admin: 40000, agent: 40000, operator: 40000 },
   },
 ];
 
@@ -103,6 +117,8 @@ export function getCorrectionSession(id?: string | null): CorrectionSessionDefin
       sectionTitle: 'SELF SERVICE DELINK',
       sectionSubtitle: 'NIN number and email submitted for delinking',
       serviceType: 'self_service_delink',
+      processingBadge: '24–48 hrs',
+      processingTimeNote: 'Note: Self Service Delink takes 24 to 48 hours.',
       pricing: { admin: 6000, agent: 6000, operator: 6000 },
     };
   }
@@ -190,6 +206,48 @@ export interface DataCorrectionFormPayload {
   trackingId?: string;
 }
 
+export function sanitizeAlphabetName(value: string): string {
+  return String(value || '').replace(/[^A-Za-z]/g, '');
+}
+
+export function sanitizeAlphabetFullName(value: string): string {
+  return String(value || '')
+    .replace(/[^A-Za-z\s]/g, '')
+    .replace(/\s{2,}/g, ' ');
+}
+
+export function sanitize11DigitPhone(value: string): string {
+  return String(value || '').replace(/\D/g, '').slice(0, 11);
+}
+
+export function isValidAlphabetSingleName(value: string): boolean {
+  return /^[A-Za-z]+$/.test(String(value || '').trim());
+}
+
+export function isValidAlphabetFullName(value: string): boolean {
+  return /^[A-Za-z]+(\s+[A-Za-z]+)*$/.test(String(value || '').trim());
+}
+
+export function isValid11DigitPhone(value: string): boolean {
+  return /^\d{11}$/.test(String(value || '').trim());
+}
+
+export function isValidStrictEmail(value: string): boolean {
+  return /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(
+    String(value || '').trim()
+  );
+}
+
+export function formatDobDmy(raw?: string | null): string {
+  const s = String(raw || '').trim();
+  if (!s) return '—';
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
+  const dmy = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+  if (dmy) return `${dmy[1]}/${dmy[2]}/${dmy[3]}`;
+  return s;
+}
+
 export function formatCorrectionTemplateSummary(
   payload: Partial<DataCorrectionFormPayload>,
   reference?: string,
@@ -232,7 +290,9 @@ export function formatCorrectionTemplateSummary(
     payload.trackingId ? `Tracking ID: ${payload.trackingId}` : '',
     '',
     '--- REQUESTED CHANGE ---',
-    c.oldDob || c.newDob ? `Old DOB: ${c.oldDob || '—'} -> New DOB: ${c.newDob || '—'}` : '',
+    c.oldDob || c.newDob
+      ? `Old DOB: ${formatDobDmy(c.oldDob)} -> New DOB: ${formatDobDmy(c.newDob)}`
+      : '',
     c.oldLgaOfOrigin || c.newLgaOfOrigin || c.newStateOfOrigin
       ? `Old Origin: ${[c.oldStateOfOrigin, c.oldLgaOfOrigin].filter(Boolean).join(' / ') || '—'} -> New Origin: ${[c.newStateOfOrigin, c.newLgaOfOrigin].filter(Boolean).join(' / ') || '—'}`
       : '',

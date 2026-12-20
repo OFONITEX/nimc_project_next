@@ -1,3 +1,4 @@
+// [GUARDRAIL: validation_status_api] — Locked by guardrails.manifest.json. Run `npm run guardrails:open -- validation_status_api` before editing.
 import { getSupabaseServer } from '@/lib/supabase/server';
 import { parseValidationGatewayPayload } from '@/lib/validationReport';
 

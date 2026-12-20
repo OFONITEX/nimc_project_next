@@ -20,6 +20,7 @@ interface NinKycModalProps {
     citizenName?: string;
     accountReference?: string;
     photo?: string;
+    nin?: string;
   }) => void;
 }
 

@@ -156,6 +156,8 @@ export function Topbar() {
     if (path.startsWith('/bvn')) return 'BVN Verification';
     if (path.startsWith('/ipe')) return 'IPE Services';
     if (path.startsWith('/jamb')) return 'JAMB Services';
+    if (path.startsWith('/enrollment')) return 'NIN Enrollment';
+    if (path.startsWith('/bulk-sms')) return 'Bulk SMS';
     if (path.startsWith('/fund')) return 'Fund Wallet';
     if (path.startsWith('/developer')) return 'Developer Documentation';
     if (path.startsWith('/logs')) return 'Verification Logs';

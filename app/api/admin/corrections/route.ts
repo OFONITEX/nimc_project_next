@@ -47,7 +47,13 @@ export async function GET(request: NextRequest) {
       .range(offset, offset + pageSize - 1);
 
     if (statusFilter && statusFilter !== 'all') {
-      query = query.eq('status', statusFilter);
+      if (statusFilter === 'completed' || statusFilter === 'cleared') {
+        query = query.in('status', ['completed', 'cleared']);
+      } else if (statusFilter === 'failed' || statusFilter === 'rejected') {
+        query = query.in('status', ['failed', 'rejected']);
+      } else {
+        query = query.eq('status', statusFilter);
+      }
     }
 
     const { data, count, error } = await query;
@@ -124,6 +130,21 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Correction record not found' }, { status: 404 });
     }
 
+    const existingStatus = String(existing.status || 'pending').toLowerCase().trim();
+    const isAlreadyFinalized =
+      Boolean(existing.refunded) ||
+      ['completed', 'cleared', 'refunded', 'failed', 'rejected'].includes(existingStatus);
+    if (isAlreadyFinalized) {
+      return NextResponse.json(
+        {
+          success: false,
+          alreadyFinalized: true,
+          error: `This registration is already ${existingStatus === 'completed' || existingStatus === 'cleared' ? 'cleared' : existingStatus} and cannot be modified again.`,
+        },
+        { status: 409 }
+      );
+    }
+
     let nextStatus = action;
     let nextReply = adminReply || existing.reply || '';
     let refundInfo: { amount: number; new_balance?: number } | null = null;
@@ -133,27 +154,39 @@ export async function POST(request: NextRequest) {
       nextReply = adminReply || 'Your data correction request is currently being processed by Admin.';
     } else if (action === 'completed') {
       updatePayload.success = true;
-      nextReply = adminReply || 'NIN Data Correction completed successfully.';
+      nextReply = adminReply || 'NIN Data Correction cleared successfully.';
     } else if (action === 'rejected') {
       updatePayload.success = false;
-      nextReply = adminReply || 'Data correction request could not be processed.';
+      const baseReason = adminReply || 'Data correction request could not be processed.';
       const amt = Number(existing.amount_charged || 0);
-      if (!existing.refunded && amt > 0 && existing.user_id) {
+      if (!existing.refunded && amt > 0) {
+        if (!existing.user_id && !existing.user_email) {
+          return NextResponse.json(
+            { success: false, error: 'Customer account missing for automatic wallet refund.' },
+            { status: 400 }
+          );
+        }
         const refRes = await refundUserWallet(
-          existing.user_id,
+          existing.user_id || existing.user_email || '',
           amt,
           `Data Correction Refund (${existing.reference || existing.query_value})`,
           existing.user_email
         );
-        if (refRes.success) {
-          nextStatus = 'refunded';
-          updatePayload.refunded = true;
-          updatePayload.refunded_at = new Date().toISOString();
-          updatePayload.refund_reason = nextReply;
-          refundInfo = { amount: amt, new_balance: refRes.new_balance };
+        if (!refRes.success) {
+          return NextResponse.json(
+            { success: false, error: refRes.error || 'Automatic wallet refund failed. Please retry.' },
+            { status: 500 }
+          );
         }
-      } else if (existing.refunded) {
         nextStatus = 'refunded';
+        updatePayload.refunded = true;
+        updatePayload.refunded_at = new Date().toISOString();
+        updatePayload.refund_reason = baseReason;
+        nextReply = `${baseReason} (₦${amt.toLocaleString()} automatically refunded to wallet.)`;
+        refundInfo = { amount: amt, new_balance: refRes.new_balance };
+      } else {
+        nextStatus = existing.refunded ? 'refunded' : 'failed';
+        nextReply = baseReason;
       }
     }
 

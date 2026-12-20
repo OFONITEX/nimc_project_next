@@ -7,12 +7,14 @@ import {
   ArrowRight,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   Clock,
   RefreshCw,
   ShieldCheck,
   Unlink,
   Eye,
   Mail,
+  X,
 } from 'lucide-react';
 import { ContentWidthContainer } from '@/components/ui/molecules/ContentWidthContainer';
 import { Input } from '@/components/ui/atoms/Input';
@@ -20,6 +22,8 @@ import { useAppDispatch, useAppSelector } from '@/redux/hooks';
 import { updateWalletBalance } from '@/redux/slices/authSlice';
 import { formatMoney } from '@/helpers/format/formatMoney';
 import { supabase } from '@/lib/supabase/client';
+import { ServicePaymentConnector } from '@/components/modules/fund/ServicePaymentConnector';
+import { isValidStrictEmail } from '@/lib/dataCorrectionConfig';
 
 const DELINK_COST = 6000;
 
@@ -34,8 +38,9 @@ function getDelinkStatusBadge(status?: string, refunded?: boolean) {
   }
   if (s === 'completed' || s === 'cleared') {
     return (
-      <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-[#dcfce7] text-[#15803d] border border-[#bbf7d0]">
-        Completed
+      <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[#dcfce7] text-[#15803d] border border-[#86efac]">
+        <CheckCircle2 className="h-3 w-3 shrink-0" />
+        Cleared
       </span>
     );
   }
@@ -75,6 +80,8 @@ export function SelfServiceDelinkPage() {
   const [historyRows, setHistoryRows] = React.useState<any[]>([]);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [detailModal, setDetailModal] = React.useState<any | null>(null);
+  const [submitPaySignal, setSubmitPaySignal] = React.useState(0);
+  const [showUnavailableNotice, setShowUnavailableNotice] = React.useState(true);
 
   const loadHistory = React.useCallback(async () => {
     if (!currentUser?.id && !currentUser?.email) return;
@@ -129,8 +136,8 @@ export function SelfServiceDelinkPage() {
       setStatusMsg({ type: 'error', text: 'NIN must be exactly 11 numeric digits (0-9).' });
       return;
     }
-    if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
-      setStatusMsg({ type: 'error', text: 'Please enter a valid Email address.' });
+    if (!isValidStrictEmail(email)) {
+      setStatusMsg({ type: 'error', text: 'Please enter a valid email address with @ (e.g. name@gmail.com or name@yahoo.com).' });
       return;
     }
 
@@ -138,8 +145,9 @@ export function SelfServiceDelinkPage() {
     if (balance < DELINK_COST) {
       setStatusMsg({
         type: 'error',
-        text: `Insufficient wallet balance (${formatMoney(balance)}). Self Service Delink requires ${formatMoney(DELINK_COST)}.`,
+        text: `Insufficient wallet balance (${formatMoney(balance)}). Self Service Delink requires ${formatMoney(DELINK_COST)}. Transfer to your virtual account or complete payment via Monnify to submit.`,
       });
+      setSubmitPaySignal((s) => s + 1);
       return;
     }
 
@@ -167,13 +175,16 @@ export function SelfServiceDelinkPage() {
         }
         setStatusMsg({
           type: 'success',
-          text: `Self Service Delink submitted (${formatMoney(DELINK_COST)} debited)! Forwarded to Admin queue for processing.`,
+          text: `Self Service Delink queued (${formatMoney(DELINK_COST)} debited)! Your request has been queued and will be submitted as soon as network is back.`,
           ref: result.reference,
         });
         setNin('');
         setEmail('');
         loadHistory();
       } else {
+        if (resp.status === 402 || /insufficient/i.test(String(result?.error || ''))) {
+          setSubmitPaySignal((s) => s + 1);
+        }
         setStatusMsg({
           type: 'error',
           text: result.error || 'Failed to submit Self Service Delink request.',
@@ -209,13 +220,26 @@ export function SelfServiceDelinkPage() {
               Submit your 11-digit NIN and email address for Self Service Delink processing.
             </p>
           </div>
-          <span className="inline-flex items-center rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-black text-[#008751]">
-            Fee: {formatMoney(DELINK_COST)}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-[11px] font-bold text-amber-900">
+              <Clock className="h-3 w-3" />
+              24–48 hrs
+            </span>
+            <span className="inline-flex items-center rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-black text-[#008751]">
+              Fee: {formatMoney(DELINK_COST)}
+            </span>
+          </div>
         </div>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-950 shadow-2xs">
+          <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5 animate-pulse" />
+          <div>
+            <span className="font-extrabold">Service Temporarily Unavailable (Network Notice):</span>{' '}
+            The Self Service Delink portal is currently experiencing network downtime. Please go ahead and make your submission now so your request is queued for processing as soon as network is back.
+          </div>
+        </div>
         <div className="rounded-2xl border border-black/10 bg-white p-4 sm:p-6 shadow-xs space-y-4">
           <div>
             <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -256,13 +280,28 @@ export function SelfServiceDelinkPage() {
               <Input
                 type="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="e.g. customer@gmail.com"
+                onChange={(e) => setEmail(e.target.value.replace(/\s+/g, ''))}
+                placeholder="e.g. customer@gmail.com or customer@yahoo.com"
                 className="h-11 pl-9 text-sm bg-white border-gray-300 focus:border-[#008751]"
                 required
               />
             </div>
           </div>
+
+          {/* Small Processing Duration Note */}
+          <div className="rounded-xl border border-amber-200 bg-amber-50/85 px-3.5 py-2 flex items-center gap-2 text-[11px] font-semibold text-amber-950">
+            <Clock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+            <span>Note: Self Service Delink takes 24 to 48 hours.</span>
+          </div>
+
+          {/* Payment Gateway & Dedicated Virtual Account Connector */}
+          <ServicePaymentConnector
+            serviceLabel="Self Service Delink"
+            requiredAmount={DELINK_COST}
+            redirectPath="/delink"
+            launchGatewaySignal={submitPaySignal}
+            onPaymentConfirmed={() => setStatusMsg(null)}
+          />
 
           {statusMsg && (
             <div
@@ -305,7 +344,7 @@ export function SelfServiceDelinkPage() {
                 </>
               ) : (
                 <>
-                  Proceed to Payment ({formatMoney(DELINK_COST)})
+                  Submit
                   <ArrowRight className="h-4 w-4" />
                 </>
               )}
@@ -410,6 +449,68 @@ export function SelfServiceDelinkPage() {
             >
               Close
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Flashing Service Unavailable / Queue Notice Modal (remains active until explicitly removed) ── */}
+      {showUnavailableNotice && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delink-unavailable-notice-title"
+        >
+          <div
+            className="absolute inset-0 bg-black/60 backdrop-blur-xs transition-opacity"
+            onClick={() => setShowUnavailableNotice(false)}
+          />
+          <div className="relative z-10 w-full max-w-md rounded-2xl border border-amber-200 bg-white shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="h-1.5 w-full bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500 animate-pulse" />
+            <button
+              type="button"
+              onClick={() => setShowUnavailableNotice(false)}
+              aria-label="Close notice"
+              className="absolute right-3.5 top-4 rounded-lg p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600 transition-colors cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+
+            <div className="p-6 text-center space-y-4">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-700 border border-amber-200 animate-pulse">
+                <AlertTriangle className="h-6 w-6" />
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-800">
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-600 animate-ping" />
+                  Temporary Notice
+                </span>
+                <h3
+                  id="delink-unavailable-notice-title"
+                  className="text-lg font-black text-gray-900 tracking-tight"
+                >
+                  Service Currently Unavailable
+                </h3>
+              </div>
+
+              <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 p-3.5 text-xs sm:text-sm text-amber-950 leading-relaxed space-y-1.5">
+                <p>
+                  The <strong>Self Service Delink</strong> service is temporarily unavailable due to network issues.
+                </p>
+                <p>
+                  Please <strong>go ahead and submit your request</strong> now to queue it for immediate submission when the network is back.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowUnavailableNotice(false)}
+                className="w-full inline-flex items-center justify-center rounded-xl bg-[#008751] hover:bg-[#007043] text-white px-5 py-2.5 text-xs sm:text-sm font-bold shadow-xs transition-colors cursor-pointer"
+              >
+                Continue to Queue Submission
+              </button>
+            </div>
           </div>
         </div>
       )}

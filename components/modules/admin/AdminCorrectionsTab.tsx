@@ -20,10 +20,23 @@ import {
 } from '@/lib/dataCorrectionConfig';
 import { formatMoney } from '@/helpers/format/formatMoney';
 
+function getCorrectionLifecycleState(row: any) {
+  const stLower = String(row?.status || 'pending').toLowerCase().trim();
+  const isRefunded = Boolean(row?.refunded) || stLower === 'refunded';
+  const isFailed = !isRefunded && (stLower === 'failed' || stLower === 'rejected');
+  const isCleared =
+    !isRefunded &&
+    !isFailed &&
+    (stLower === 'completed' || stLower === 'cleared');
+  const isProcessing = !isRefunded && !isFailed && !isCleared && stLower === 'processing';
+  const isFinalized = isCleared || isRefunded || isFailed;
+  return { stLower, isRefunded, isFailed, isCleared, isProcessing, isFinalized };
+}
+
 export function AdminCorrectionsTab() {
   const [rows, setRows] = React.useState<any[]>([]);
   const [total, setTotal] = React.useState(0);
-  const [statusFilter, setStatusFilter] = React.useState<'all' | 'pending' | 'processing' | 'completed' | 'refunded'>('all');
+  const [statusFilter, setStatusFilter] = React.useState<'all' | 'pending' | 'processing' | 'completed' | 'refunded' | 'failed'>('all');
   const [page, setPage] = React.useState(1);
   const [isLoading, setIsLoading] = React.useState(false);
   const [busyId, setBusyId] = React.useState<string | null>(null);
@@ -61,7 +74,32 @@ export function AdminCorrectionsTab() {
     loadCorrections();
   }, [loadCorrections]);
 
-  const handleAction = async (id: string, action: 'processing' | 'completed' | 'rejected') => {
+  React.useEffect(() => {
+    const channel = supabase
+      .channel('admin-corrections-live')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'verification_history' },
+        (payload: any) => {
+          const rec = payload?.new || payload?.old;
+          const st = String(rec?.service_type || '');
+          if (!rec || st.startsWith('data_correction') || st === 'self_service_delink') {
+            loadCorrections();
+          }
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [loadCorrections]);
+
+  const handleAction = async (row: any, action: 'processing' | 'completed' | 'rejected') => {
+    if (getCorrectionLifecycleState(row).isFinalized) {
+      return;
+    }
+
+    const id = row.id;
     setBusyId(id);
     setBanner(null);
     try {
@@ -81,11 +119,23 @@ export function AdminCorrectionsTab() {
       });
       const json = await resp.json();
       if (json?.success) {
+        setRows((prev) =>
+          prev.map((item) => {
+            if (item.id !== id) return item;
+            if (json.record) return { ...item, ...json.record };
+            return {
+              ...item,
+              status: action === 'rejected' ? 'refunded' : action,
+              success: action === 'completed',
+              refunded: action === 'rejected' ? true : item.refunded,
+            };
+          })
+        );
         setBanner({
           type: 'success',
           text:
             action === 'completed'
-              ? 'Correction marked as Completed.'
+              ? 'Correction marked as Cleared.'
               : action === 'rejected'
                 ? `Request rejected${json.refund ? ` and ₦${json.refund.amount.toLocaleString()} refunded` : ''}.`
                 : 'Request marked as Processing.',
@@ -93,6 +143,9 @@ export function AdminCorrectionsTab() {
         loadCorrections();
       } else {
         setBanner({ type: 'error', text: json?.error || 'Update failed.' });
+        if (json?.alreadyFinalized) {
+          loadCorrections();
+        }
       }
     } catch (err: any) {
       setBanner({ type: 'error', text: err?.message || 'Error updating record.' });
@@ -107,7 +160,7 @@ export function AdminCorrectionsTab() {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          {(['all', 'pending', 'processing', 'completed', 'refunded'] as const).map((st) => (
+          {(['all', 'pending', 'processing', 'completed', 'refunded', 'failed'] as const).map((st) => (
             <button
               key={st}
               type="button"
@@ -121,7 +174,7 @@ export function AdminCorrectionsTab() {
                   : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
               }`}
             >
-              {st}
+              {st === 'completed' ? 'Cleared' : st}
             </button>
           ))}
         </div>
@@ -158,10 +211,33 @@ export function AdminCorrectionsTab() {
         <div className="space-y-3">
           {rows.map((row) => {
             const sDef = getCorrectionSession(row.service_type);
+            const rowState = getCorrectionLifecycleState(row);
             const summaryText = row.correction_details
               ? formatCorrectionTemplateSummary(row.correction_details, row.reference, true)
               : `NIN: ${row.query_value}\nName: ${[row.last_name, row.first_name, row.middle_name].filter(Boolean).join(' ')}\nNew DOB: ${row.date_of_birth || '—'}`;
             const isBusy = busyId === row.id;
+
+            const statusBadge = rowState.isRefunded ? (
+              <span className="rounded bg-red-50 border border-red-200 px-2 py-0.5 text-[10px] font-bold uppercase text-red-700">
+                REFUNDED
+              </span>
+            ) : rowState.isFailed ? (
+              <span className="rounded bg-red-50 border border-red-200 px-2 py-0.5 text-[10px] font-bold uppercase text-red-700">
+                FAILED
+              </span>
+            ) : rowState.isCleared ? (
+              <span className="rounded bg-emerald-50 border border-emerald-300 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700">
+                CLEARED
+              </span>
+            ) : rowState.isProcessing ? (
+              <span className="rounded bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10px] font-bold uppercase text-sky-700">
+                PROCESSING
+              </span>
+            ) : (
+              <span className="rounded bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-800">
+                PENDING
+              </span>
+            );
 
             return (
               <div
@@ -181,9 +257,7 @@ export function AdminCorrectionsTab() {
                       <span className="rounded bg-gray-100 px-2 py-0.5 font-mono text-[10px] text-gray-700">
                         {row.reference}
                       </span>
-                      <span className="rounded bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-800">
-                        {row.status}
-                      </span>
+                      {statusBadge}
                     </div>
                     <div className="text-[11px] text-gray-500 flex flex-wrap items-center gap-2">
                       <span>Submitted by: <strong>{row.user_email}</strong></span>
@@ -235,42 +309,74 @@ export function AdminCorrectionsTab() {
                 </div>
 
                 {/* Admin Reply + Actions */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
-                  <Input
-                    placeholder="Admin status note / tracking ID reply for customer..."
-                    value={replyDrafts[row.id] ?? ''}
-                    onChange={(e) =>
-                      setReplyDrafts((prev) => ({ ...prev, [row.id]: e.target.value }))
-                    }
-                    className="h-9 text-xs flex-1"
-                  />
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleAction(row.id, 'processing')}
-                      className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white px-3 py-2 text-[11px] font-bold disabled:opacity-50 cursor-pointer"
-                    >
-                      <Clock className="h-3.5 w-3.5" /> Processing
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleAction(row.id, 'completed')}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#008751] hover:bg-[#007043] text-white px-3 py-2 text-[11px] font-bold disabled:opacity-50 cursor-pointer"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Complete
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleAction(row.id, 'rejected')}
-                      className="inline-flex items-center gap-1 rounded-lg bg-red-600 hover:bg-red-700 text-white px-3 py-2 text-[11px] font-bold disabled:opacity-50 cursor-pointer"
-                    >
-                      <XCircle className="h-3.5 w-3.5" /> Reject &amp; Refund
-                    </button>
+                {!rowState.isFinalized ? (
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
+                    <Input
+                      placeholder="Admin status note / tracking ID reply for customer..."
+                      value={replyDrafts[row.id] ?? ''}
+                      onChange={(e) =>
+                        setReplyDrafts((prev) => ({ ...prev, [row.id]: e.target.value }))
+                      }
+                      className="h-9 text-xs flex-1"
+                    />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleAction(row, 'processing')}
+                        className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white px-3 py-2 text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                      >
+                        <Clock className="h-3.5 w-3.5" /> Processing
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleAction(row, 'completed')}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#008751] hover:bg-[#007043] text-white px-3 py-2 text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Complete
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleAction(row, 'rejected')}
+                        className="inline-flex items-center gap-1 rounded-lg bg-red-600 hover:bg-red-700 text-white px-3 py-2 text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                      >
+                        <XCircle className="h-3.5 w-3.5" /> Reject &amp; Refund
+                      </button>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+                      rowState.isCleared
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                        : 'border-red-200 bg-red-50 text-red-900'
+                    }`}
+                  >
+                    <p className="flex-1 min-w-[200px]">
+                      <strong>
+                        {rowState.isCleared ? 'Clearance Note:' : rowState.isRefunded ? 'Refund Note:' : 'Failure Note:'}
+                      </strong>{' '}
+                      {row.reply ||
+                        (rowState.isCleared
+                          ? 'NIN Data Correction cleared successfully.'
+                          : rowState.isRefunded
+                            ? 'Refunded to customer wallet.'
+                            : 'Request failed.')}
+                    </p>
+                    {rowState.isCleared && (
+                      <button
+                        type="button"
+                        disabled
+                        aria-disabled="true"
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-100 text-emerald-800 px-3 py-1.5 text-[11px] font-bold cursor-not-allowed pointer-events-none"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Cleared
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}

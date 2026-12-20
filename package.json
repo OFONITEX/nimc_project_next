@@ -4,7 +4,12 @@
   "private": true,
   "scripts": {
     "dev": "node scripts/dev.js",
-    "build": "next build",
+    "build": "node scripts/verify-guardrails.js && next build",
+    "verify:slip": "node scripts/verify-slip-layout.js",
+    "guardrails:status": "node scripts/verify-guardrails.js --status",
+    "guardrails:check": "node scripts/verify-guardrails.js",
+    "guardrails:open": "node scripts/verify-guardrails.js --open",
+    "guardrails:lock": "node scripts/verify-guardrails.js --lock",
     "start": "next start",
     "lint": "next lint",
     "type-check": "tsc --noEmit"

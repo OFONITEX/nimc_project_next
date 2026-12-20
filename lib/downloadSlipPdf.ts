@@ -1,5 +1,9 @@
 /**
  * lib/downloadSlipPdf.ts
+ * [PROTECTED / LOCKED — guarded by scripts/verify-slip-layout.js]
+ * Do NOT modify isolation styles ([data-mnv-slip-root]), <p> 1em margins, line-height: normal,
+ * box-sizing: content-box, OCR-B 10 BT font waits, or scale: 3 unless explicitly instructed by the user.
+ *
  * Reliable client-side PDF slip downloader.
  * Fetches upstream HTML/PDF templates, mounts and pre-renders all high-resolution graphics,
  * and triggers a direct native download to the user's device (phone/desktop)
@@ -60,7 +64,7 @@ export function triggerBlobDownload(blob: Blob, fileName: string) {
   setTimeout(() => {
     try {
       window.URL.revokeObjectURL(blobUrl);
-    } catch (e) {}
+    } catch (e) { }
   }, 15000);
 }
 
@@ -198,24 +202,76 @@ export async function downloadSlipDirectly({
       }
     });
 
-    // Create a temporary off-screen container for rendering
+    // Create a temporary off-screen container for rendering (isolated from Tailwind Preflight resets)
+    const mountId = 'mnv-slip-render-mount-' + Date.now();
     const renderContainer = document.createElement('div');
-    renderContainer.id = 'mnv-slip-render-mount-' + Date.now();
+    renderContainer.id = mountId;
     renderContainer.style.position = 'fixed';
     renderContainer.style.left = '-9999px';
     renderContainer.style.top = '0';
     renderContainer.style.width = '210mm';
     renderContainer.style.backgroundColor = '#ffffff';
+    renderContainer.style.color = '#000000';
+    renderContainer.style.fontFamily = "'Helvetica', Arial, sans-serif";
+    renderContainer.style.fontSize = '16px';
+    renderContainer.style.fontWeight = '400';
+    renderContainer.style.letterSpacing = 'normal';
+    renderContainer.style.lineHeight = 'normal';
+    renderContainer.style.textAlign = 'left';
     renderContainer.style.zIndex = '-9999';
     renderContainer.style.pointerEvents = 'none';
 
-    // Copy all CSS stylesheets and style blocks
+    // Restore standalone browser HTML defaults stripped by Tailwind Preflight (p margins, line-height, box-sizing).
+    // Scoped via [data-mnv-slip-root] on the cloned wrapper itself so styles KEEP matching after html2pdf.js
+    // clones the element into document.body > .html2pdf__overlay > .html2pdf__container.
+    const uaRestoreStyle = document.createElement('style');
+    uaRestoreStyle.textContent = `
+      [data-mnv-slip-root="${mountId}"] {
+        font-family: 'Helvetica', Arial, sans-serif;
+        font-size: 16px;
+        font-weight: 400;
+        letter-spacing: normal;
+        line-height: normal;
+        color: #000000;
+        text-align: left;
+      }
+      [data-mnv-slip-root="${mountId}"],
+      [data-mnv-slip-root="${mountId}"] *,
+      [data-mnv-slip-root="${mountId}"] *::before,
+      [data-mnv-slip-root="${mountId}"] *::after {
+        box-sizing: content-box;
+        line-height: normal;
+      }
+      [data-mnv-slip-root="${mountId}"] p {
+        display: block;
+        margin-top: 1em;
+        margin-bottom: 1em;
+        margin-left: 0;
+        margin-right: 0;
+        line-height: normal;
+      }
+      [data-mnv-slip-root="${mountId}"] img {
+        display: block;
+        max-width: none;
+      }
+    `;
+    renderContainer.appendChild(uaRestoreStyle);
+
+    // Copy all CSS stylesheets and style blocks from upstream slip document
     doc.querySelectorAll('style, link[rel="stylesheet"]').forEach((styleEl) => {
       renderContainer.appendChild(styleEl.cloneNode(true));
     });
 
-    // Clone the slip element
+    // Clone the slip element and tag it directly so html2pdf's internal clone retains isolation rules
     const clonedWrapper = wrapper.cloneNode(true) as HTMLElement;
+    clonedWrapper.setAttribute('data-mnv-slip-root', mountId);
+    clonedWrapper.style.fontFamily = "'Helvetica', Arial, sans-serif";
+    clonedWrapper.style.fontSize = '16px';
+    clonedWrapper.style.fontWeight = '400';
+    clonedWrapper.style.letterSpacing = 'normal';
+    clonedWrapper.style.lineHeight = 'normal';
+    clonedWrapper.style.textAlign = 'left';
+    clonedWrapper.style.color = '#000000';
     renderContainer.appendChild(clonedWrapper);
     document.body.appendChild(renderContainer);
 
@@ -235,8 +291,22 @@ export async function downloadSlipDirectly({
       })
     );
 
+    // Ensure OCR-B 10 BT and page fonts finish loading before canvas snapshot
+    try {
+      if ((document as any).fonts) {
+        await Promise.race([
+          Promise.all([
+            (document as any).fonts.load('400 35px "OCR-B 10 BT"'),
+            (document as any).fonts.load('700 12px "OCR-B 10 BT"'),
+            (document as any).fonts.ready,
+          ]),
+          new Promise((r) => setTimeout(r, 2500)),
+        ]);
+      }
+    } catch { }
+
     // Small delay to ensure browser layout & font metrics settle
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => setTimeout(r, 200));
 
     onStatusChange?.('Compiling PDF...');
 
@@ -248,9 +318,9 @@ export async function downloadSlipDirectly({
       filename: safeFileName,
       image: { type: 'jpeg', quality: 0.98 },
       html2canvas: {
-        scale: 2.5,
+        scale: 3,
         useCORS: true,
-        allowTaint: true,
+        allowTaint: false,
         backgroundColor: '#ffffff',
         height: clonedWrapper.scrollHeight || undefined,
         windowHeight: clonedWrapper.scrollHeight || undefined,

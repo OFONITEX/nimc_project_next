@@ -15,6 +15,7 @@ import {
   CreditCard,
   FileText,
   FileEdit,
+  GraduationCap,
 } from 'lucide-react';
 import { useAppSelector } from '@/redux/hooks';
 import {
@@ -32,10 +33,19 @@ import { UsersTable } from './UsersTable';
 import { AddAgentForm } from './AddAgentForm';
 import { AdminHistoryTable } from './AdminHistoryTable';
 import { AdminCorrectionsTab } from './AdminCorrectionsTab';
+import { AdminJambTab } from './AdminJambTab';
 
 export function AdminDashboardPage() {
   const currentUser = useAppSelector((state) => state.auth.currentUser);
-  const [activeTab, setActiveTab] = React.useState<'history' | 'corrections' | 'users' | 'agent'>('history');
+  const [activeTab, setActiveTab] = React.useState<'history' | 'corrections' | 'jamb' | 'users' | 'agent'>('history');
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t === 'corrections' || t === 'jamb' || t === 'users' || t === 'agent' || t === 'history') {
+      setActiveTab(t);
+    }
+  }, []);
 
   const { data: users = [], isLoading: isUsersLoading, refetch: refetchUsers } = useGetAdminUsersQuery();
   const {
@@ -246,6 +256,16 @@ export function AdminDashboardPage() {
         </Button>
 
         <Button
+          variant={activeTab === 'jamb' ? 'default' : 'outline'}
+          size="sm"
+          onClick={() => setActiveTab('jamb')}
+          className="gap-1.5 text-xs h-8"
+        >
+          <GraduationCap className="h-3.5 w-3.5" />
+          JAMB Services Queue
+        </Button>
+
+        <Button
           variant={activeTab === 'users' ? 'default' : 'outline'}
           size="sm"
           onClick={() => setActiveTab('users')}
@@ -294,6 +314,8 @@ export function AdminDashboardPage() {
       )}
 
       {activeTab === 'corrections' && <AdminCorrectionsTab />}
+
+      {activeTab === 'jamb' && <AdminJambTab />}
 
       {activeTab === 'users' && (
         <div className="space-y-2.5">

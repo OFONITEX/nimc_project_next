@@ -1,3 +1,4 @@
+// [GUARDRAIL: ipe_status_api] — Locked by guardrails.manifest.json. Run `npm run guardrails:open -- ipe_status_api` before editing.
 export type CanonicalIpeStatus = 'new' | 'pending' | 'processing' | 'cleared' | 'refunded' | 'failed';
 
 const NOISE_IPE_REPLY_RE =

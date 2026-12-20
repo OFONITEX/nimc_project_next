@@ -3,7 +3,7 @@
 import * as React from 'react';
 import { Provider } from 'react-redux';
 import { store } from '@/redux/store';
-import { setAuthUser, setAuthLoading, clearAuth } from '@/redux/slices/authSlice';
+import { setAuthUser, setAuthLoading, updateWalletBalance, clearAuth } from '@/redux/slices/authSlice';
 import { supabase } from '@/lib/supabase/client';
 import { UserProfile, UserRole } from '@/models/user/User';
 
@@ -44,7 +44,7 @@ function AuthStateSync({ children }: { children: React.ReactNode }) {
           if (freshUser?.user?.user_metadata) {
             meta = { ...meta, ...freshUser.user.user_metadata };
           }
-        } catch {}
+        } catch { }
 
         const storedVerified = getStoredVerified(userId, email);
         const storedPhoto = storedVerified?.photo || null;
@@ -70,7 +70,7 @@ function AuthStateSync({ children }: { children: React.ReactNode }) {
                 if (meJson?.success && meJson.user) resolvedProfile = meJson.user;
               }
             }
-          } catch {}
+          } catch { }
         }
 
         const effectiveNin = (resolvedProfile?.nin || meta.nin || storedVerified?.nin) ? String(resolvedProfile?.nin || meta.nin || storedVerified?.nin).replace(/\D/g, '') : undefined;
@@ -116,11 +116,11 @@ function AuthStateSync({ children }: { children: React.ReactNode }) {
                       photo = parsed.photo;
                       break;
                     }
-                  } catch {}
+                  } catch { }
                 }
               }
             }
-          } catch {}
+          } catch { }
         }
 
         // If still no photo and user has a verified account/NIN, fetch from dedicated account API (auto-hydrates cached photo)
@@ -133,7 +133,7 @@ function AuthStateSync({ children }: { children: React.ReactNode }) {
                 photo = acctJson.data.photo;
               }
             }
-          } catch {}
+          } catch { }
         }
 
         // Do not store photo in shared global localStorage; cache only inside user-scoped storage if needed
@@ -146,7 +146,7 @@ function AuthStateSync({ children }: { children: React.ReactNode }) {
                 localStorage.setItem(`nin_verified_data_${userId}`, JSON.stringify({ ...existingParsed, photo }));
               }
             }
-          } catch {}
+          } catch { }
         }
 
         const isUserVerified = Boolean(
@@ -302,7 +302,96 @@ function AuthStateSync({ children }: { children: React.ReactNode }) {
       }
     }
 
+    let activeWalletChannel: any = null;
+    let balanceSyncInterval: any = null;
+    let activeSessionUserId: string | null = null;
+
+    const syncLiveWalletBalance = async (targetUserId?: string) => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session?.access_token) return;
+        const meRes = await fetch('/api/auth/me', {
+          cache: 'no-store',
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        });
+        if (meRes.ok) {
+          const meJson = await meRes.json().catch(() => null);
+          if (meJson?.success && meJson.user?.wallet_balance !== undefined) {
+            store.dispatch(updateWalletBalance(Number(meJson.user.wallet_balance) || 0));
+            return;
+          }
+        }
+        if (targetUserId) {
+          const { data: uRow } = await supabase
+            .from('users')
+            .select('wallet_balance')
+            .eq('id', targetUserId)
+            .maybeSingle();
+          if (uRow && uRow.wallet_balance !== undefined) {
+            store.dispatch(updateWalletBalance(Number(uRow.wallet_balance) || 0));
+          }
+        }
+      } catch {}
+    };
+
+    const attachWalletLiveSync = (userId: string) => {
+      if (activeSessionUserId === userId && activeWalletChannel) return;
+      activeSessionUserId = userId;
+      if (activeWalletChannel) {
+        supabase.removeChannel(activeWalletChannel);
+        activeWalletChannel = null;
+      }
+      if (balanceSyncInterval) {
+        clearInterval(balanceSyncInterval);
+        balanceSyncInterval = null;
+      }
+      activeWalletChannel = supabase
+        .channel(`wallet-live-${userId}`)
+        .on(
+          'postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'users', filter: `id=eq.${userId}` },
+          (payload: any) => {
+            if (payload?.new?.wallet_balance !== undefined) {
+              store.dispatch(updateWalletBalance(Number(payload.new.wallet_balance) || 0));
+            }
+          }
+        )
+        .subscribe();
+
+      // Silent safety poll on open tab every 12s in case Realtime socket throttles
+      balanceSyncInterval = setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+          syncLiveWalletBalance(userId);
+        }
+      }, 12000);
+    };
+
+    const detachWalletLiveSync = () => {
+      activeSessionUserId = null;
+      if (activeWalletChannel) {
+        supabase.removeChannel(activeWalletChannel);
+        activeWalletChannel = null;
+      }
+      if (balanceSyncInterval) {
+        clearInterval(balanceSyncInterval);
+        balanceSyncInterval = null;
+      }
+    };
+
+    const handleWindowFocusSync = () => {
+      if (activeSessionUserId) {
+        syncLiveWalletBalance(activeSessionUserId);
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', handleWindowFocusSync);
+    }
+
     initSession();
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session?.user?.id) attachWalletLiveSync(session.user.id);
+    });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (event === 'SIGNED_IN' && typeof window !== 'undefined') {
@@ -311,15 +400,23 @@ function AuthStateSync({ children }: { children: React.ReactNode }) {
       }
       if (session && session.user && session.user.email) {
         await fetchAndSetUser(session.user.id, session.user.email, session.user);
-      } else if (isLocalhost) {
-        store.dispatch(setAuthUser(getDevUser()));
+        attachWalletLiveSync(session.user.id);
       } else {
-        store.dispatch(clearAuth());
+        detachWalletLiveSync();
+        if (isLocalhost) {
+          store.dispatch(setAuthUser(getDevUser()));
+        } else {
+          store.dispatch(clearAuth());
+        }
       }
     });
 
     return () => {
       subscription.unsubscribe();
+      detachWalletLiveSync();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleWindowFocusSync);
+      }
     };
   }, []);
 

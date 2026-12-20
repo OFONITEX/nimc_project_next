@@ -1,3 +1,4 @@
+// [GUARDRAIL: verification_slips_pdf] — Locked by guardrails.manifest.json. Run `npm run guardrails:open -- verification_slips_pdf` before editing.
 import { NextRequest, NextResponse } from 'next/server';
 
 function extractTargetPdfUrl(rawInput: string | null, origin: string): string | null {

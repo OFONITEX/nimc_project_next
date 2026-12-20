@@ -1,3 +1,4 @@
+// [GUARDRAIL: verification_status_api] — Locked by guardrails.manifest.json. Run `npm run guardrails:open -- verification_status_api` before editing.
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser, getSupabaseServer, getDevAdminToken } from '@/lib/supabase/server';
 import { deductUserWallet, refundUserWallet } from '@/lib/supabase/wallet';
@@ -22,7 +23,7 @@ export async function POST(request: NextRequest) {
     // forward directly to the live production gateway (https://myninverify.com/api/verify)
     // which has the active AgeVerify credentials and handles live verification.
     const customKey = process.env.AGE_VERIFY_API_KEY;
-    const hasCustomKey = customKey && !customKey.startsWith('YOUR_') && customKey !== 'av_live_68735df178f2441999252efebf0fdfcf';
+    const hasCustomKey = customKey && !customKey.startsWith('YOUR_');
 
     if (!hasCustomKey) {
       try {
@@ -100,7 +101,7 @@ export async function POST(request: NextRequest) {
       download_type,
     } = body;
 
-    const ageApiKey = process.env.AGE_VERIFY_API_KEY || 'av_live_68735df178f2441999252efebf0fdfcf';
+    const ageApiKey = process.env.AGE_VERIFY_API_KEY || '';
 
     // Identify if this is BVN retrieval with phone number
     const isBvnPhoneRetrieval =
@@ -127,7 +128,15 @@ export async function POST(request: NextRequest) {
       if (st === 'plastic' || st === 'regular_pro') defaultServiceCost = 300;
       else defaultServiceCost = 200;
     } else {
-      defaultServiceCost = 300;
+      const normEmail = (authUser?.email || '').toLowerCase().trim();
+      const userRole = (authUser?.role || 'operator').toLowerCase();
+      if (normEmail === 'brinoekanem@gmail.com' || userRole === 'admin') {
+        defaultServiceCost = 100;
+      } else if (userRole === 'agent') {
+        defaultServiceCost = 150;
+      } else {
+        defaultServiceCost = 200;
+      }
     }
 
     // 2. Identify authenticated user and debit wallet
@@ -135,15 +144,19 @@ export async function POST(request: NextRequest) {
     let newBalanceAfterDebit: number | undefined;
 
     if (authUser) {
+      const normEmail = (authUser.email || '').toLowerCase().trim();
+      const isAdminUser =
+        normEmail === 'brinoekanem@gmail.com' ||
+        (authUser.role || '').toLowerCase() === 'admin';
       let costToCharge = defaultServiceCost;
-      if (isBvn && authUser.agent_bvn_price && authUser.agent_bvn_price > 0) {
+      if (!isAdminUser && isBvn && authUser.agent_bvn_price && authUser.agent_bvn_price > 0) {
         costToCharge = authUser.agent_bvn_price;
-      } else if (!isBvn && authUser.agent_nin_price && authUser.agent_nin_price > 0) {
+      } else if (!isAdminUser && !isBvn && !isSlipDownload && authUser.agent_nin_price && authUser.agent_nin_price > 0) {
         costToCharge = authUser.agent_nin_price;
       }
 
       // Check balance and deduct before hitting external gateway
-      const debitResult = await deductUserWallet(authUser.id, costToCharge);
+      const debitResult = await deductUserWallet(authUser.id, costToCharge, authUser.email);
       if (!debitResult.success) {
         return NextResponse.json(
           {
@@ -290,11 +303,6 @@ export async function POST(request: NextRequest) {
               : isBvn
               ? 'bvn'
               : verification_type || 'nin',
-            verification_type: isBvnPhoneRetrieval
-              ? 'bvn_phone'
-              : isBvn
-              ? 'bvn'
-              : verification_type || 'nin',
             query_value: phone_number || bvn || nin || firstname || 'query',
             amount_charged: debitedAmount,
             status: refundDetails ? 'refunded' : 'failed',
@@ -349,11 +357,6 @@ export async function POST(request: NextRequest) {
           user_id: authUser.id,
           user_email: authUser.email,
           service_type: isBvnPhoneRetrieval
-            ? 'bvn_phone'
-            : isBvn
-            ? 'bvn'
-            : verification_type || 'nin',
-          verification_type: isBvnPhoneRetrieval
             ? 'bvn_phone'
             : isBvn
             ? 'bvn'

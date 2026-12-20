@@ -40,13 +40,23 @@ export function MonnifyCheckoutModal({
   customerEmail,
   onPaymentSuccess,
 }: MonnifyCheckoutModalProps) {
-  const [activeTab, setActiveTab] = React.useState<'checkout' | 'details'>('checkout');
+  const [activeTab, setActiveTab] = React.useState<'checkout' | 'details'>(
+    transferAccount ? 'details' : 'checkout'
+  );
   const [copied, setCopied] = React.useState(false);
   const [isVerifying, setIsVerifying] = React.useState(false);
   const [statusMsg, setStatusMsg] = React.useState<string | null>(null);
   const [secondsRemaining, setSecondsRemaining] = React.useState<number>(
     transferAccount?.accountDurationSeconds || 2400
   );
+
+  // Sync default tab whenever modal opens with/without transferAccount
+  React.useEffect(() => {
+    if (isOpen) {
+      setActiveTab(transferAccount ? 'details' : 'checkout');
+      setStatusMsg(null);
+    }
+  }, [isOpen, transferAccount]);
 
   // 40-Minute Countdown Timer
   React.useEffect(() => {
@@ -179,39 +189,62 @@ export function MonnifyCheckoutModal({
           <div className="bg-slate-100 p-1 flex border-b border-slate-200 text-xs font-bold shrink-0">
             <button
               type="button"
-              onClick={() => setActiveTab('checkout')}
-              className={`flex-1 py-1.5 rounded-lg transition-all ${
-                activeTab === 'checkout'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900'
-              }`}
-            >
-              Monnify Checkout Window
-            </button>
-            <button
-              type="button"
               onClick={() => setActiveTab('details')}
-              className={`flex-1 py-1.5 rounded-lg transition-all ${
+              className={`flex-1 py-1.5 rounded-lg transition-all cursor-pointer ${
                 activeTab === 'details'
                   ? 'bg-white text-emerald-800 shadow-xs'
                   : 'text-slate-500 hover:text-slate-900'
               }`}
             >
-              Account Details View
+              Bank Transfer Account
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('checkout')}
+              className={`flex-1 py-1.5 rounded-lg transition-all cursor-pointer ${
+                activeTab === 'checkout'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              Card / Monnify Window
             </button>
           </div>
         )}
 
         {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto min-h-[480px] flex flex-col">
+        <div className="flex-1 overflow-y-auto flex flex-col">
           {activeTab === 'checkout' && checkoutUrl ? (
-            <div className="relative flex-1 w-full h-[520px] bg-slate-50">
-              <iframe
-                src={checkoutUrl}
-                title="Monnify Payment Checkout"
-                className="w-full h-full border-0"
-                allow="clipboard-write; payment"
-              />
+            <div className="flex flex-col">
+              <div className="relative w-full h-[360px] bg-slate-900">
+                <iframe
+                  src={checkoutUrl}
+                  title="Monnify Payment Checkout"
+                  className="w-full h-full border-0"
+                  allow="clipboard-write; payment"
+                />
+              </div>
+              <div className="p-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                {transferAccount ? (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('details')}
+                    className="font-bold text-[#008751] hover:underline cursor-pointer"
+                  >
+                    &larr; View Bank Transfer Account Number
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-slate-500">Monnify Gateway</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => window.open(checkoutUrl, '_blank')}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 px-3 py-1.5 text-[11px] font-bold text-slate-700 cursor-pointer"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Open Full Checkout Window</span>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="p-5 space-y-4 flex-1 flex flex-col justify-between">
